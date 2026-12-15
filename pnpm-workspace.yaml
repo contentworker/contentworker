@@ -121,6 +121,7 @@ catalog:
   miniflare: 5.20261104.0-beta
 
 overrides:
+  "cross-spawn@^7.0.0": ^7.1.2
   "postcss-nested>postcss-selector-parser": ^7.1.6
   "express>body-parser": ^2.4.0
   "@ai-sdk/provider-utils>undici": ^7.30.1
