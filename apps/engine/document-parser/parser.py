@@ -103,7 +103,9 @@ def process(source, number, output, scratch, ranged_source=None):
             if number > count:
                 raise ValueError("Slide outside document")
             native, refs = read_slide(archive, ordered[number - 1])
-            converted = scratch / "one-slide.pptx"
+            # The source or the converted Keynote deck can itself be named one-slide.pptx.
+            slide_dir = Path(tempfile.mkdtemp(prefix="slide-", dir=scratch))
+            converted = slide_dir / "one-slide.pptx"
             try:
                 warnings.extend(single_slide_package(archive, ordered[number - 1], converted,
                                                      CONVERSION_LIMIT))
@@ -127,9 +129,9 @@ def process(source, number, output, scratch, ranged_source=None):
     method = "native"
     if suffix == ".pdf" or converted:
         if suffix != ".pdf":
-            run("soffice", "--headless", "--convert-to", "pdf", "--outdir", scratch,
+            run("soffice", "--headless", "--convert-to", "pdf", "--outdir", converted.parent,
                 converted, home=scratch)
-            pdf = scratch / "one-slide.pdf"
+            pdf = converted.with_suffix(".pdf")
         pdf_count, rendered, method = render(pdf, render_number, output, scratch)
         if count is None:
             count = pdf_count
