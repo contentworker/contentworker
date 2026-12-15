@@ -951,8 +951,14 @@ function makeEntryRepo(
           : []),
       ]);
     },
-    async saveAggregate(scope, entry) {
-      await x.write(saveEntryAggregate(db, scope, entry));
+    async saveAggregate(scope, entry, expectedVersion) {
+      const statement = saveEntryAggregate(db, scope, entry, expectedVersion);
+      if (expectedVersion === undefined) return x.write(statement);
+      await writeAll(x, [
+        statement,
+        db.insert(schema.guard).select(sql`SELECT changes() = 1 AS ok`),
+        db.delete(schema.guard),
+      ]);
     },
     async replaceUniqueClaims(scope, entryId, claims) {
       // The entry's own claims go first, so re-saving an entry that keeps a
@@ -1051,22 +1057,32 @@ function makeEntryRepo(
           .where(and(scopeFilter(schema.entries, scope), eq(schema.entries.id, id))),
       ]);
     },
-    async saveAggregateMany(scope, entries) {
+    async saveAggregateMany(scope, entries, options) {
       if (entries.length === 0) return;
       // One UPDATE per row (SQLite has no UPDATE ... FROM (VALUES ...) with typed
       // casts), sent as one batch. Deliberately an UPDATE, not an upsert: like the
       // single-item saveEntryAggregate, a row deleted by a concurrent writer must
       // silently no-op, never be re-created as a versionless zombie.
       const at = new Date();
-      await writeAll(
-        x,
-        entries.map((e) =>
+      await writeAll(x, [
+        ...(options?.matchCurrentVersion
+          ? [
+              db.insert(schema.guard).select(sql`SELECT NOT EXISTS (
+            SELECT 1 FROM json_each(${JSON.stringify(entries.map((e) => [e.id, e.currentVersion]))}) AS expected
+            WHERE NOT EXISTS (SELECT 1 FROM ${schema.entries} WHERE ${scopeFilter(schema.entries, scope)}
+              AND ${schema.entries.id} = json_extract(expected.value, '$[0]')
+              AND ${schema.entries.currentVersion} = json_extract(expected.value, '$[1]'))
+          ) AS ok`),
+              db.delete(schema.guard),
+            ]
+          : []),
+        ...entries.map((e) =>
           db
             .update(schema.entries)
             .set(aggregateSet(e, at))
             .where(and(scopeFilter(schema.entries, scope), eq(schema.entries.id, e.id))),
         ),
-      );
+      ]);
     },
     async listVersions(scope, entryId) {
       const rows = await db
@@ -2787,8 +2803,17 @@ function makeAssetZipJobRepo(x: Exec): AssetZipJobRepo {
         .limit(Math.min(Math.max(1, limit), MAX_ASSET_PAGE));
       return rows.map(toZipJob);
     },
-    async create(scope, job) {
-      await x.write(
+    async create(scope, job, maxActive) {
+      const guards =
+        maxActive === undefined
+          ? []
+          : [
+              db.insert(schema.guard).select(sql`SELECT (SELECT count(*) FROM ${z}
+          WHERE ${scopeFilter(z, scope)} AND ${z.status} IN ('pending', 'running')) < ${maxActive} AS ok`),
+              db.delete(schema.guard),
+            ];
+      await writeAll(x, [
+        ...guards,
         db.insert(z).values({
           spaceId: scope.spaceId,
           environmentId: scope.environmentId,
@@ -2806,7 +2831,7 @@ function makeAssetZipJobRepo(x: Exec): AssetZipJobRepo {
           completedAt: job.completedAt ? new Date(job.completedAt) : null,
           expiresAt: new Date(job.expiresAt),
         }),
-      );
+      ]);
     },
     async update(scope, id, patch) {
       const set: Partial<typeof z.$inferInsert> = {};
@@ -5196,6 +5221,11 @@ function makePromotionRepo(x: Exec): PromotionRepo {
 
 function makeReleaseRepo(x: Exec): ReleaseRepo {
   const db = x.db;
+  const r = schema.releases;
+  const open = (scope: Scope, id: string) => sql`EXISTS (SELECT 1 FROM ${r}
+    WHERE ${scopeFilter(r, scope)} AND ${r.id} = ${id} AND ${r.status} = 'open')`;
+  const requireOpen = (scope: Scope, id: string) =>
+    db.insert(schema.guard).select(sql`SELECT ${open(scope, id)} AS ok`);
   return {
     async create(scope, release) {
       await x.write(
@@ -5226,8 +5256,22 @@ function makeReleaseRepo(x: Exec): ReleaseRepo {
         .orderBy(desc(schema.releases.createdAt));
       return rows.map(toRelease);
     },
-    async save(scope, release) {
-      await x.write(
+    async save(scope, release, expectedItems) {
+      const items = schema.releaseItems;
+      const members = sql`FROM ${items} WHERE ${scopeFilter(items, scope)}
+        AND ${items.releaseId} = ${release.id}`;
+      // One JSON parameter keeps this comparison within D1's bind limit for large releases.
+      const expected = JSON.stringify(
+        expectedItems.map((i) => [i.entityId, i.entityType, i.action]),
+      );
+      await writeAll(x, [
+        db.insert(schema.guard).select(sql`SELECT (
+          ${open(scope, release.id)} AND (SELECT count(*) ${members}) = ${expectedItems.length}
+          AND NOT EXISTS (
+            SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(${expected})
+            EXCEPT SELECT ${items.entityId}, ${items.entityType}, ${items.action} ${members}
+          )) AS ok`),
+        db.delete(schema.guard),
         db
           .update(schema.releases)
           .set({
@@ -5237,10 +5281,12 @@ function makeReleaseRepo(x: Exec): ReleaseRepo {
             publishedAt: release.publishedAt ? new Date(release.publishedAt) : null,
           })
           .where(and(scopeFilter(schema.releases, scope), eq(schema.releases.id, release.id))),
-      );
+      ]);
     },
     async delete(scope, id) {
       await writeAll(x, [
+        requireOpen(scope, id),
+        db.delete(schema.guard),
         db
           .delete(schema.releaseItems)
           .where(
@@ -5252,7 +5298,9 @@ function makeReleaseRepo(x: Exec): ReleaseRepo {
       ]);
     },
     async addItem(scope, releaseId, item) {
-      await x.write(
+      await writeAll(x, [
+        requireOpen(scope, releaseId),
+        db.delete(schema.guard),
         db
           .insert(schema.releaseItems)
           .values({
@@ -5272,10 +5320,12 @@ function makeReleaseRepo(x: Exec): ReleaseRepo {
             ],
             set: { action: item.action, entityType: item.entityType },
           }),
-      );
+      ]);
     },
     async removeItem(scope, releaseId, entityId) {
-      await x.write(
+      await writeAll(x, [
+        requireOpen(scope, releaseId),
+        db.delete(schema.guard),
         db
           .delete(schema.releaseItems)
           .where(
@@ -5285,7 +5335,7 @@ function makeReleaseRepo(x: Exec): ReleaseRepo {
               eq(schema.releaseItems.entityId, entityId),
             ),
           ),
-      );
+      ]);
     },
     async listItems(scope, releaseId) {
       const rows = await db
@@ -8666,9 +8716,17 @@ const aggregateSet = (entry: Entry, at: Date) => ({
 });
 
 /** The aggregate UPDATE (an UPDATE, so a concurrently deleted row stays deleted). */
-function saveEntryAggregate(db: Db, scope: Scope, entry: Entry) {
+function saveEntryAggregate(db: Db, scope: Scope, entry: Entry, expectedVersion?: number) {
   return db
     .update(schema.entries)
     .set(aggregateSet(entry, new Date()))
-    .where(and(scopeFilter(schema.entries, scope), eq(schema.entries.id, entry.id)));
+    .where(
+      and(
+        scopeFilter(schema.entries, scope),
+        eq(schema.entries.id, entry.id),
+        expectedVersion === undefined
+          ? undefined
+          : eq(schema.entries.currentVersion, expectedVersion),
+      ),
+    );
 }

@@ -1437,6 +1437,16 @@ test('an asset collection: made beside the folders, filled from the library, reo
   });
   await expect(zip.getByRole('status')).toContainText(`“${name}.zip” is ready: 3 files`);
 
+  const download = zip.getByRole('link', { name: `Download “${name}.zip”` });
+  const archive = await request.get(
+    await download.evaluate((link: HTMLAnchorElement) => link.href),
+  );
+  expect(archive.ok()).toBe(true);
+  const bytes = await archive.body();
+  expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
+  for (const file of files) expect(bytes.includes(Buffer.from(`bytes of ${file}`))).toBe(true);
+  expect(bytes.readUInt32LE(bytes.length - 22)).toBe(0x06054b50);
+
   // One taken out (it stays in the library), then the collection deleted after asking.
   await list.getByRole('button', { name: `Remove “${files[1]}” from “${name}”` }).click();
   await expect(page.getByText(`Removed “${files[1]}” from “${name}”`)).toBeVisible();

@@ -16,6 +16,7 @@ import type {
   UploadedPart,
   WorkflowSteps,
 } from '@contentworker/ports';
+import { TransactionConflictError } from '@contentworker/ports';
 import { assetFileKey, READ_URL_TTL_SECONDS } from './assets';
 import type { AppContext } from './context';
 import {
@@ -102,15 +103,6 @@ export async function requestAssetZip(
     }
     source = { kind: 'selection', assetIds: ids };
   }
-  // Each job reads every file and writes an archive kept a day: a scope runs a few at a time.
-  const active = (await ctx.store.assetZips.list(scope, MAX_ZIP_JOBS_LISTED)).filter(
-    (j) => j.status === 'pending' || j.status === 'running',
-  );
-  if (active.length >= MAX_ACTIVE_ZIPS) {
-    throw new ConflictError(
-      `${MAX_ACTIVE_ZIPS} zips are already being built here; wait for one to finish`,
-    );
-  }
   const now = ctx.clock.now();
   const job: AssetZipJob = {
     id: ctx.ids.newId(),
@@ -122,16 +114,24 @@ export async function requestAssetZip(
     ...(opts.createdBy ? { createdBy: opts.createdBy } : {}),
     expiresAt: new Date(now.getTime() + ZIP_RETENTION_SECONDS * 1000).toISOString(),
   };
-  await ctx.store.withTransaction(async (tx) => {
-    await tx.assetZips.create(scope, job);
-    await tx.outbox.append({
-      id: ctx.ids.newId(),
-      type: 'asset_zip.requested',
-      scope,
-      occurredAt: now.toISOString(),
-      jobId: job.id,
+  await ctx.store
+    .withTransaction(async (tx) => {
+      await tx.assetZips.create(scope, job, MAX_ACTIVE_ZIPS);
+      await tx.outbox.append({
+        id: ctx.ids.newId(),
+        type: 'asset_zip.requested',
+        scope,
+        occurredAt: now.toISOString(),
+        jobId: job.id,
+      });
+    })
+    .catch((error: unknown) => {
+      if (error instanceof TransactionConflictError)
+        throw new ConflictError(
+          `${MAX_ACTIVE_ZIPS} zips are already being built here; wait for one to finish`,
+        );
+      throw error;
     });
-  });
   return job;
 }
 
@@ -152,6 +152,7 @@ export async function getAssetZip(
   }
   const downloadUrl = await blob.getDownloadUrl(zipObjectKey(scope, job), {
     expiresInSeconds: READ_URL_TTL_SECONDS,
+    exactExpiry: true,
   });
   return { ...job, downloadUrl };
 }

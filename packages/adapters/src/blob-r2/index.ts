@@ -285,7 +285,9 @@ export function createR2BlobStore(bucket: R2BucketLike, opts: R2BlobOptions): Bl
     getDownloadUrl(key, read?: DownloadUrlOptions) {
       if (!read?.expiresInSeconds)
         return signedMediaUrl(opts.signer, read?.origin ?? base, 'GET', key);
-      const exp = readUrlExpiry(now(), read.expiresInSeconds);
+      const exp = read.exactExpiry
+        ? now() + read.expiresInSeconds
+        : readUrlExpiry(now(), read.expiresInSeconds);
       const params = new URLSearchParams({ exp: String(exp) });
       return signedMediaUrl(opts.signer, read.origin ?? base, 'GET', key, params);
     },
