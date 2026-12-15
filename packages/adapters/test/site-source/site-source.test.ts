@@ -183,6 +183,20 @@ describe('site source: crawl', () => {
     expect(plain?.links).toBeUndefined();
   });
 
+  it('declines a site with a delay above the supported wait without fetching a page', async () => {
+    const fetcher = site();
+    fetcher.set(`${O}/robots.txt`, { body: 'User-agent: *\nCrawl-delay: 120' });
+    const crawl = checkMigrationSource({ kind: 'crawl', url: O });
+    const adapter = createSiteSource(fetcher);
+    const result = await adapter.fetchPages(crawl, [O]);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await adapter.fetchPages(crawl, [O])).unavailable).toBeTruthy();
+    }
+    expect(result.unavailable).toContain('crawl delay above 10 seconds');
+    expect(result.pages).toEqual([]);
+    expect(fetcher.requests.map((r) => r.url)).toEqual([`${O}/robots.txt`]);
+  });
+
   it('spaces every request by the crawl delay, across batches and calls', async () => {
     const fetcher = site();
     fetcher.set(`${O}/robots.txt`, { body: 'User-agent: ContentWorker\nCrawl-delay: 1.5' });

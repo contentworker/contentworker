@@ -1,8 +1,13 @@
 import {
   addComment,
+  commentEntryId,
   createTask,
+  deleteComment,
+  deleteTask,
   listComments,
   listTasks,
+  reassignTask,
+  reopenTask,
   resolveTask,
   taskEntryId,
   transitionEntry,
@@ -140,6 +145,65 @@ export function registerCollaborationTools(server: McpServer, t: ToolContext): v
           principal.scopes,
         ),
       );
+    },
+  );
+  server.registerTool(
+    'comments_delete',
+    {
+      description: 'Delete a comment.',
+      inputSchema: toolSchema('comments_delete', () => z.object({ id: z.string(), ...scopeArgs })),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentWrite, scope);
+      await authorizeEntryRead(scope, await commentEntryId(ctx, scope, args.id));
+      await deleteComment(ctx, scope, args.id);
+      return ok({ deleted: args.id });
+    },
+  );
+
+  server.registerTool(
+    'tasks_reopen',
+    {
+      description: 'Reopen a task.',
+      inputSchema: toolSchema('tasks_reopen', () => z.object({ id: z.string(), ...scopeArgs })),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentWrite, scope);
+      await authorizeEntryRead(scope, await taskEntryId(ctx, scope, args.id));
+      return ok(await reopenTask(ctx, scope, args.id));
+    },
+  );
+
+  server.registerTool(
+    'tasks_reassign',
+    {
+      description: 'Reassign a task.',
+      inputSchema: toolSchema('tasks_reassign', () =>
+        z.object({ id: z.string(), assignee: z.string().max(256).nullable(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentWrite, scope);
+      await authorizeEntryRead(scope, await taskEntryId(ctx, scope, args.id));
+      return ok(await reassignTask(ctx, scope, args.id, args.assignee));
+    },
+  );
+
+  server.registerTool(
+    'tasks_delete',
+    {
+      description: 'Delete a task.',
+      inputSchema: toolSchema('tasks_delete', () => z.object({ id: z.string(), ...scopeArgs })),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentWrite, scope);
+      await authorizeEntryRead(scope, await taskEntryId(ctx, scope, args.id));
+      await deleteTask(ctx, scope, args.id);
+      return ok({ deleted: args.id });
     },
   );
 }

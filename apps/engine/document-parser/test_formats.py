@@ -1,38 +1,43 @@
-"""Run inside the parser image with a Keynote fixture supplied by its author."""
-import os
+"""Render real documents with the tools installed in the parser image."""
 from pathlib import Path
 import tempfile
-import zipfile
 import unittest
+import zipfile
 
-from parser import process, run
+from parser import process
 from range_source import RangeSource
 
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+WEB_FIXTURE = Path(__file__).resolve().parents[2] / "web/e2e/fixtures/document-ingestion.pdf"
+SLIDE_TEXT = "Document ingestion sample"
 
-@unittest.skipUnless(os.environ.get("KEYNOTE_FIXTURE"), "set KEYNOTE_FIXTURE to a one-slide deck")
+
 class FormatCompatibility(unittest.TestCase):
-    def test_text_slide_and_preview(self):
-        source = Path(os.environ["KEYNOTE_FIXTURE"]).resolve()
-        expected = os.environ["FIXTURE_TEXT"]
+    def assert_render(self, source, expected, method):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for extension in ("pptx", "pdf"):
-                run("soffice", "--headless", "--convert-to", extension, "--outdir", root,
-                    source, home=root)
-            for path in (source, root / (source.stem + ".pptx"), root / (source.stem + ".pdf")):
-                with self.subTest(format=path.suffix):
-                    scratch = root / path.suffix[1:]
-                    scratch.mkdir()
-                    dest = scratch / "result"
-                    result = process(path, 1, dest, scratch)
-                    self.assertEqual(result["status"], "complete")
-                    self.assertEqual(result["pages"], 1)
-                    self.assertEqual("".join(expected.split()), "".join(result["text"].split()))
-                    self.assertEqual((dest / result["preview"]).read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+            dest = root / "result"
+            result = process(source, 1, dest, root)
+            self.assertEqual(result["status"], "complete", result["warnings"])
+            self.assertEqual(result["pages"], 1)
+            self.assertEqual(result["text"].split(), expected.split())
+            self.assertEqual(result["textMethod"], method)
+            self.assertEqual((dest / result["preview"]).read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
+    def test_pdf(self):
+        self.assert_render(WEB_FIXTURE, "DAM integration fixture", "native")
+
+    def test_scanned_pdf(self):
+        self.assert_render(FIXTURES / "scanned.pdf", "Scanned document sample", "ocr")
+
+    def test_pptx(self):
+        self.assert_render(FIXTURES / "one-slide.pptx", SLIDE_TEXT, "native")
+
+    def test_keynote(self):
+        self.assert_render(FIXTURES / "one-slide.key", SLIDE_TEXT, "native")
 
     def test_keynote_over_sparse_zip64_ranges(self):
-        source = Path(os.environ["KEYNOTE_FIXTURE"])
-        expected = os.environ["FIXTURE_TEXT"]
+        source = FIXTURES / "one-slide.key"
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             # Copy the real Keynote package to the end of a sparse ZIP64 object. ZIP metadata
@@ -53,5 +58,5 @@ class FormatCompatibility(unittest.TestCase):
                                  RangeSource(size, fetch))
                 self.assertEqual(result["status"], "complete")
                 self.assertEqual(result["pages"], 1)
-                self.assertEqual("".join(expected.split()), "".join(result["text"].split()))
+                self.assertEqual(SLIDE_TEXT.split(), result["text"].split())
                 self.assertLess(transferred, 32 * 1024 * 1024)

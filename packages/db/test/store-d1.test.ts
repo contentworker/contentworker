@@ -208,6 +208,38 @@ describe('withTransaction (unit of work)', () => {
   });
 });
 
+describe('scheduled action transitions', () => {
+  it('rolls back an interrupted claim and refuses a stale claim after cancellation', async () => {
+    const action = {
+      id: uid(),
+      entityId: uid(),
+      entityType: 'Entry',
+      action: 'publish',
+      status: 'pending',
+      scheduledFor: clock.now().toISOString(),
+      createdAt: clock.now().toISOString(),
+    } as const;
+    await store.scheduledActions.create(scope, action);
+    const completed = { ...action, status: 'completed' } as const;
+    await expect(
+      store.withTransaction(async (tx) => {
+        await tx.scheduledActions.finishPending(scope, completed);
+        throw new Error('interrupted');
+      }),
+    ).rejects.toThrow('interrupted');
+    await store.scheduledActions.finishPending(scope, { ...action, status: 'canceled' });
+    const tag = { id: uid(), name: 'Stale effect', slug: uid(), description: null, labels: {} };
+    await expect(
+      store.withTransaction(async (tx) => {
+        await tx.scheduledActions.finishPending(scope, completed);
+        await tx.taxonomy.createTag(scope, tag);
+      }),
+    ).rejects.toBeInstanceOf(TransactionConflictError);
+    expect((await store.taxonomy.listTags(scope)).some((t) => t.id === tag.id)).toBe(false);
+    expect((await store.scheduledActions.get(scope, action.id))?.status).toBe('canceled');
+  });
+});
+
 describe('outbox lease claims', () => {
   it('concurrent readPending claims never return the same event', async () => {
     const appended = Array.from({ length: 40 }, (_, i) => event(String(i)));

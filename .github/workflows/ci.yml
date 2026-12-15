@@ -26,6 +26,19 @@ permissions:
   contents: read
 
 jobs:
+  document-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the document parser
+        run: docker build -t cw-document-parser apps/engine/document-parser
+      - name: Verify document rendering and ranged reads
+        run: >-
+          docker run --rm --network none --memory 1g
+          -v "$PWD:/workspace:ro" -w /workspace/apps/engine/document-parser
+          --entrypoint python3 cw-document-parser -B -m unittest discover -v
+
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15

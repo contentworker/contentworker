@@ -160,7 +160,7 @@ Sitemap: https://site.test/sitemap.xml
     expect(robotsAllows(robots, '/menu.pdf?x', 'SomeBot')).toBe(true);
     expect(robotsCrawlDelay(robots, 'SomeBot')).toBe(2);
     expect(robotsCrawlDelay(robots)).toBe(0);
-    expect(robotsCrawlDelay(parseRobotsTxt('User-agent: *\nCrawl-delay: 120'))).toBe(10);
+    expect(robotsCrawlDelay(parseRobotsTxt('User-agent: *\nCrawl-delay: 120'))).toBe(120);
   });
 
   it('allows everything when nothing applies, or a disallow is empty', () => {

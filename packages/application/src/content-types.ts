@@ -170,7 +170,20 @@ export async function createContentType(
   const contentType = defineContentType(suggested ? { ...draft, icon: suggested } : draft, {
     previewLoopback: ctx.previewLoopback === true,
   });
-  await ctx.store.contentTypes.save(scope, contentType);
+  if (options.expectedVersion === 0) {
+    try {
+      await ctx.store.contentTypes.create(scope, contentType);
+    } catch (err) {
+      if (!(err instanceof TransactionConflictError)) throw err;
+      const winner = await ctx.store.contentTypes.get(scope, draft.apiId);
+      throw new ConflictError(
+        `Content type "${draft.apiId}" was created after it was read. Read it again.`,
+        { version: winner?.version ?? 0, expectedVersion: 0 },
+      );
+    }
+  } else {
+    await ctx.store.contentTypes.save(scope, contentType);
+  }
   return contentType;
 }
 

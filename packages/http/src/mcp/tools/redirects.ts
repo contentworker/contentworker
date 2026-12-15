@@ -3,6 +3,7 @@ import {
   collapseRedirects,
   createRedirect,
   deleteRedirect,
+  exportRedirectsCsv,
   getRedirect,
   importRedirects,
   listRedirects,
@@ -198,6 +199,19 @@ export function registerRedirectTools(server: McpServer, t: ToolContext): void {
     async (args) => {
       guard(SCOPES.contentManage, scopeOf(args));
       return ok(await collapseRedirects(ctx, scopeOf(args)));
+    },
+  );
+  server.registerTool(
+    'redirects_export',
+    {
+      description: 'Export redirect rules as CSV.',
+      inputSchema: toolSchema('redirects_export', () => z.object({ ...scopeArgs })),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.previewRead, scope);
+      return { content: [{ type: 'text', text: await exportRedirectsCsv(ctx, scope) }] };
     },
   );
 }

@@ -96,6 +96,7 @@ describe('redirect tools (MCP), on the HTTP routes’ use-cases', () => {
       })
     ).body as { created: number };
     expect(imported.created).toBe(1);
+    expect((await call('redirects_export')).text).toContain('/blog/[slug],/posts/[slug]');
     const list = (await call('redirects_list', { q: 'blog' })).body as {
       items: { source: string }[];
     };

@@ -1,7 +1,7 @@
 import { holdsScope, type PermissionScope, type Principal, SCOPES } from '@contentworker/domain';
 
 /**
- * Which tools `tools/list` shows a caller. This is a courtesy, not a control: 312 tool definitions
+ * Which tools `tools/list` shows a caller. This is a courtesy, not a control: tool definitions
  * cost an agent real context, so a caller is spared the tools it can't use. Every handler still
  * authorizes for itself, and a tool left off the list stays callable and answers with the scope it
  * needs, so a mistake here can only show or hide a tool, never grant anything.
@@ -13,6 +13,8 @@ import { holdsScope, type PermissionScope, type Principal, SCOPES } from '@conte
  */
 export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> = {
   agent_review_approve: [SCOPES.contentWrite],
+  agent_runs_list: [SCOPES.spaceAdmin],
+  agent_runs_usage: [SCOPES.spaceAdmin],
   agent_review_list: [SCOPES.previewRead],
   agent_review_reject: [SCOPES.contentWrite],
   agent_schedule_create: [SCOPES.contentPublish],
@@ -20,6 +22,7 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   agent_schedule_list: [SCOPES.previewRead],
   agent_schedule_update: [SCOPES.contentPublish],
   ai_action_create: [SCOPES.contentManage],
+  ai_action_delete: [SCOPES.contentManage],
   ai_action_run: [SCOPES.contentWrite],
   ai_actions_list: [SCOPES.previewRead],
   ai_project_create: [SCOPES.contentManage],
@@ -111,6 +114,7 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   bulk_job_start: [SCOPES.contentPublish],
   bulk_job_status: [SCOPES.contentWrite, SCOPES.contentPublish],
   comments_add: [SCOPES.contentWrite],
+  comments_delete: [SCOPES.contentWrite],
   comments_list: [SCOPES.previewRead],
   content_duplicates: [SCOPES.searchRead],
   content_reindex_embeddings: [SCOPES.contentManage],
@@ -162,6 +166,8 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   environment_alias_set: [SCOPES.spaceAdmin],
   environment_aliases_list: [SCOPES.previewRead],
   environment_clone: [SCOPES.contentManage],
+  environments_list: [SCOPES.previewRead],
+  environment_create: [SCOPES.spaceAdmin],
   environment_delete: [SCOPES.spaceAdmin],
   environment_export: [SCOPES.contentManage],
   environment_import: [SCOPES.contentManage],
@@ -174,6 +180,7 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   generate_draft: [SCOPES.contentWrite],
   import_analyze: [SCOPES.contentWrite],
   import_execute: [SCOPES.contentWrite],
+  import_start_job: [SCOPES.contentWrite],
   locale_settings_get: [SCOPES.previewRead],
   locale_settings_set: [SCOPES.spaceAdmin],
   menus_create: [SCOPES.contentManage],
@@ -234,6 +241,7 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   redirects_collapse_chains: [SCOPES.contentManage],
   redirects_create: [SCOPES.contentManage],
   redirects_delete: [SCOPES.contentManage],
+  redirects_export: [SCOPES.previewRead],
   redirects_get: [SCOPES.previewRead],
   redirects_import: [SCOPES.contentManage],
   redirects_list: [SCOPES.previewRead],
@@ -241,9 +249,11 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   redirects_update: [SCOPES.contentManage],
   releases_add_entry: [SCOPES.contentWrite],
   releases_create: [SCOPES.contentWrite],
+  releases_delete: [SCOPES.contentWrite],
   releases_get: [SCOPES.previewRead],
   releases_list: [SCOPES.previewRead],
   releases_publish: [SCOPES.contentPublish],
+  releases_remove_entry: [SCOPES.contentWrite],
   role_create: [SCOPES.spaceAdmin],
   role_delete: [SCOPES.spaceAdmin],
   role_preset_assign: [SCOPES.spaceAdmin],
@@ -251,6 +261,8 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   role_update: [SCOPES.spaceAdmin],
   roles_list: [SCOPES.spaceAdmin],
   schedule_action: [SCOPES.contentPublish],
+  scheduled_action_cancel: [SCOPES.contentPublish],
+  scheduled_actions_list: [SCOPES.previewRead],
   search_index_health: [SCOPES.contentManage],
   share_link_create: [SCOPES.contentPublish],
   share_link_get: [SCOPES.contentPublish],
@@ -264,11 +276,17 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   space_starters_list: [SCOPES.spaceAdmin],
   starter_install_get: [SCOPES.contentWrite],
   tasks_create: [SCOPES.contentWrite],
+  tasks_delete: [SCOPES.contentWrite],
   tasks_list: [SCOPES.previewRead],
+  tasks_reassign: [SCOPES.contentWrite],
+  tasks_reopen: [SCOPES.contentWrite],
   tasks_resolve: [SCOPES.contentWrite],
   taxonomy_create_concept: [SCOPES.contentManage],
   taxonomy_create_scheme: [SCOPES.contentManage],
   taxonomy_create_tag: [SCOPES.contentManage],
+  taxonomy_delete_concept: [SCOPES.contentManage],
+  taxonomy_delete_scheme: [SCOPES.contentManage],
+  taxonomy_delete_tag: [SCOPES.contentManage],
   taxonomy_get_concept: [SCOPES.previewRead],
   taxonomy_get_tag: [SCOPES.previewRead],
   taxonomy_list_concepts: [SCOPES.previewRead],

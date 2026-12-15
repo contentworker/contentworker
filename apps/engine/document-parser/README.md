@@ -2,14 +2,20 @@
 
 This local compatibility runner processes one page or slide per invocation. It writes a PNG preview, extracted text, a manifest, and content-addressed media to a new directory. PDF rendering uses Poppler. Image-only pages get English OCR. For PPTX, the parser reads slide order and relationships from the archive and builds a temporary one-slide deck for LibreOffice. Keynote support uses LibreOffice’s importer and can normalize media during conversion.
 
-Run the standard-library ZIP64 test from this directory with `python3 -B -m unittest test_presentation`. Build the image from this directory with `docker build -t cw-document-parser .`. To verify the renderers, mount a one-slide Keynote document that contains the text in `FIXTURE_TEXT`. The test also exports PDF and PPTX versions and checks text and PNG output for each.
+From the repository root, build the parser image and run the rendering suite with networking
+disabled. The suite uses the web upload PDF, an image-only PDF for OCR, and a single-slide
+Keynote document saved with Apple's Basic White theme and exported to PPTX. It checks the
+extracted text, extraction method, page count and PNG preview for each format independently.
 
 ```sh
+docker build -t cw-document-parser apps/engine/document-parser
 docker run --rm --network none --memory 1g \
-  -v "$PWD/fixtures:/fixtures:ro" \
-  -e KEYNOTE_FIXTURE=/fixtures/sample.key -e FIXTURE_TEXT='Document ingestion sample' \
-  --entrypoint python3 cw-document-parser -B -m unittest discover
+  -v "$PWD:/workspace:ro" -w /workspace/apps/engine/document-parser \
+  --entrypoint python3 cw-document-parser -B -m unittest discover -v
 ```
+
+For the standard-library PPTX range test alone, run `python3 -B -m unittest test_presentation`
+from this directory.
 
 A local input uses `python3 parser.py path/to/deck.pptx 1 output-directory`. To exercise remote PDF, PPTX or packaged Keynote reads, set `DOCUMENT_SOURCE_URL` to a trusted, signed HTTPS object URL and pass `--r2-object --etag '"object-etag"' --size BYTES`. Each range request checks the ETag and content range. The filename argument supplies the format in this mode.
 

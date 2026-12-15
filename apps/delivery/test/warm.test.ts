@@ -3,6 +3,7 @@ import type { EdgeEnv } from '@contentworker/platform/env';
 import type { HotUrl } from '@contentworker/platform/hot-urls';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  announceRefreshes,
   recordRead,
   refreshedNotices,
   resetRecorded,
@@ -202,7 +203,7 @@ describe('delivery.refreshed notices', () => {
       {
         type: 'delivery.refreshed',
         scope: { spaceId: 's1', environmentId: 'main' },
-        mode: 'refreshed',
+        mode: 'invalidated',
         entryIds: ['x', 'y'],
         contentTypeApiIds: ['post'],
         everything: false,
@@ -233,4 +234,53 @@ describe('delivery.refreshed notices', () => {
       refreshedNotices({ purged: [], invalidated: [], retried: 1, refs: [ref('main')] }),
     ).toEqual([]);
   });
+});
+
+it('retries the notification with the same id before acknowledging its source', async () => {
+  let acked = false;
+  const tags = ['cw:s1:main'];
+  const msg = {
+    id: 'source',
+    timestamp: new Date(),
+    body: {
+      tags,
+      refs: [
+        {
+          spaceId: 's1',
+          environmentId: 'main',
+          entryIds: [],
+          contentTypeApiIds: [],
+          everything: true,
+          eventIds: ['change-1'],
+        },
+      ],
+    },
+    ack: () => {
+      acked = true;
+    },
+  };
+  const ids: string[] = [];
+  const modes: string[] = [];
+  const events = {
+    async send(event: { id: string; mode: string }) {
+      ids.push(event.id);
+      modes.push(event.mode);
+      if (ids.length === 1) throw new Error('queue unavailable');
+    },
+  };
+  const drained = { invalidated: tags, purged: [], refs: [], retried: 0 };
+  await expect(
+    announceRefreshes([msg as never], drained, new Set(), events as never),
+  ).rejects.toThrow('queue unavailable');
+  expect(acked).toBe(false);
+  await announceRefreshes(
+    [{ ...msg, id: 'duplicate-engine-send' } as never],
+    drained,
+    new Set(tags),
+    events as never,
+  );
+  expect(ids[0]).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  expect(ids[0]).toEqual(ids[1]);
+  expect(modes).toEqual(['invalidated', 'refreshed']);
+  expect(acked).toBe(true);
 });

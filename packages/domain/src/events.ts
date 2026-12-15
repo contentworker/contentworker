@@ -523,15 +523,12 @@ export interface DeliveryRefreshRequestedEvent extends BaseEvent {
 }
 
 /**
- * The Delivery cache of an environment has settled after a change: what a publish or edit left
- * stale was invalidated and its most-read responses fetched again (`refreshed`), or what must stop
- * being served was purged (`purged`). A site with its own cache revalidates on this rather than on
- * the publish itself, which can arrive before the edge is fresh. Sent by the delivery Worker
- * straight to the events queue (it writes no database): a derived notice, not a state change.
+ * The cache tag operation succeeded. On current workers, refreshed also means every selected
+ * hot URL returned a successful HTTP response. Individual reads remain eventually consistent.
  */
 export interface DeliveryRefreshedEvent extends BaseEvent {
   readonly type: 'delivery.refreshed';
-  readonly mode: 'refreshed' | 'purged';
+  readonly mode: 'invalidated' | 'refreshed' | 'purged';
   /** Entries whose change it follows, when known; at most 100. */
   readonly entryIds: readonly string[];
   /** Content types whose change, or whose entries' change, it follows; at most 100. */

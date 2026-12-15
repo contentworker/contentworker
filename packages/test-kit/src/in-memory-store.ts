@@ -2435,7 +2435,7 @@ export class InMemoryContentStore implements ContentStore {
     },
   };
 
-  private readonly scheduledActionData = new Map<string, ScopedScheduledAction>();
+  private readonly scheduledActionData = new JournaledMap<string, ScopedScheduledAction>();
 
   readonly scheduledActions: ScheduledActionRepo = {
     create: async (scope, action) => {
@@ -2450,7 +2450,12 @@ export class InMemoryContentStore implements ContentStore {
         .map(([, v]) => v.action)
         .filter((a) => !query?.status || a.status === query.status);
     },
-    save: async (scope, action) => {
+    finishPending: async (scope, action) => {
+      if (
+        this.scheduledActionData.get(`${scopeKey(scope)}::${action.id}`)?.action.status !==
+        'pending'
+      )
+        throw new TransactionConflictError();
       this.scheduledActionData.set(`${scopeKey(scope)}::${action.id}`, { scope, action });
     },
     findDue: async (now, limit = 100) =>
@@ -3800,6 +3805,7 @@ export class InMemoryContentStore implements ContentStore {
       this.uploadData,
       this.renditionData,
       this.referenceData,
+      this.scheduledActionData,
       this.releaseData,
       this.releaseItemData,
       this.bulkJobData,
@@ -3846,6 +3852,7 @@ export class InMemoryContentStore implements ContentStore {
         assetUploads: this.assetUploads,
         assetRenditions: this.assetRenditions,
         references: this.references,
+        scheduledActions: this.scheduledActions,
         releases: this.releases,
         taxonomy: this.taxonomy,
         redirects: this.redirects,

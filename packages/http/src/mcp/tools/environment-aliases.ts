@@ -1,12 +1,15 @@
 import {
+  createEnvironment,
   deleteEnvironment,
   deleteEnvironmentAlias,
   listEnvironmentAliases,
+  listEnvironments,
   setEnvironmentAlias,
 } from '@contentworker/application';
 import { SCOPES } from '@contentworker/domain';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { createEnvironmentBody } from '../../api/validation';
 import { DEFAULT_ENV, DEFAULT_SPACE, ok, type ToolContext, toolSchema } from './shared';
 
 export function registerEnvironmentAliasTools(server: McpServer, t: ToolContext): void {
@@ -87,6 +90,36 @@ export function registerEnvironmentAliasTools(server: McpServer, t: ToolContext)
           principal,
         }),
       );
+    },
+  );
+  server.registerTool(
+    'environments_list',
+    {
+      description: 'List environments in a space.',
+      inputSchema: toolSchema('environments_list', () =>
+        z.object({ space: z.string().optional() }),
+      ),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const spaceId = args.space ?? DEFAULT_SPACE;
+      guard(SCOPES.previewRead, { spaceId, environmentId: DEFAULT_ENV });
+      return ok({ items: await listEnvironments(ctx, spaceId) });
+    },
+  );
+  server.registerTool(
+    'environment_create',
+    {
+      description: 'Create an empty environment in an existing space.',
+      inputSchema: toolSchema('environment_create', () =>
+        createEnvironmentBody.extend({ space: z.string().optional() }),
+      ),
+    },
+    async (args) => {
+      const scope = { spaceId: args.space ?? DEFAULT_SPACE, environmentId: args.id };
+      guard(SCOPES.spaceAdmin, scope);
+      await createEnvironment(ctx, scope.spaceId, args.id, args.name);
+      return ok({ id: args.id });
     },
   );
 }

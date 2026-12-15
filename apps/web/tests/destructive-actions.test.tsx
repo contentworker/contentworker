@@ -455,6 +455,18 @@ describe('Releases destructive actions', () => {
     expect(within(row).getByText('Scheduled')).toBeTruthy();
   });
 
+  it('recovers a failed release detail read before showing members or publish controls', async () => {
+    setup();
+    client.getRelease.mockRejectedValueOnce(new Error('Unavailable'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Spring campaign' }));
+    const sheet = within(await screen.findByRole('dialog'));
+    expect(await sheet.findByText('Couldn’t load release details')).toBeTruthy();
+    expect(sheet.queryByText('No entries in this release yet.')).toBeNull();
+    expect(sheet.queryByRole('button', { name: /Publish now/ })).toBeNull();
+    fireEvent.click(sheet.getByRole('button', { name: 'Try again' }));
+    expect(await sheet.findByRole('link', { name: 'Hello world' })).toBeTruthy();
+  });
+
   it('names a release’s entries by title inside it, linked, never by id', async () => {
     setup();
     fireEvent.click(await screen.findByRole('button', { name: 'Spring campaign' }));

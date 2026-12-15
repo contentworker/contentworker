@@ -1,6 +1,6 @@
 import { type Principal, SCOPES } from '@contentworker/domain';
 import { FixedClock, InMemoryContentStore, SequenceIdGenerator } from '@contentworker/test-kit';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type AppContext,
   addEntryToRelease,
@@ -193,6 +193,55 @@ describe('scheduled publishing', () => {
     clock.advance(2 * 60 * 60 * 1000);
     expect(await runDueScheduledActions(ctx)).toEqual({ executed: 0, failed: 0 });
     await expect(getPublishedEntry(ctx, scope, entry.entry.id)).rejects.toThrow(/not.*found/i);
+  });
+
+  it('honors cancellation after the due read', async () => {
+    const entry = await seedDraft(ctx, 'Race');
+    const action = await scheduleAction(ctx, scope, {
+      action: 'publish',
+      entityType: 'Entry',
+      entityId: entry.entry.id,
+      scheduledFor: T0,
+    });
+    const repo = ctx.store.scheduledActions;
+    const findDue = repo.findDue.bind(repo);
+    vi.spyOn(repo, 'findDue').mockImplementationOnce(async (...args) => {
+      const due = await findDue(...args);
+      await cancelScheduledAction(ctx, scope, action.id);
+      return due;
+    });
+    expect(await runDueScheduledActions(ctx)).toEqual({ executed: 0, failed: 0 });
+    expect((await repo.get(scope, action.id))?.status).toBe('canceled');
+    await expect(getPublishedEntry(ctx, scope, entry.entry.id)).rejects.toThrow(/not.*found/i);
+  });
+
+  it('leaves an interrupted publish due for the next sweep', async () => {
+    const entry = await seedDraft(ctx, 'Retry');
+    const action = await scheduleAction(ctx, scope, {
+      action: 'publish',
+      entityType: 'Entry',
+      entityId: entry.entry.id,
+      scheduledFor: T0,
+    });
+    vi.spyOn(ctx.store.outbox, 'append').mockRejectedValueOnce(new Error('interrupted'));
+    await expect(runDueScheduledActions(ctx)).rejects.toThrow('interrupted');
+    expect((await ctx.store.scheduledActions.get(scope, action.id))?.status).toBe('pending');
+    await expect(getPublishedEntry(ctx, scope, entry.entry.id)).rejects.toThrow(/not.*found/i);
+    expect(await runDueScheduledActions(ctx)).toEqual({ executed: 1, failed: 0 });
+    await expect(cancelScheduledAction(ctx, scope, action.id)).rejects.toThrow('completed');
+  });
+
+  it('rejects release-wide unpublish before creating a schedule', async () => {
+    const release = await createRelease(ctx, scope, { title: 'Launch' });
+    await expect(
+      scheduleAction(ctx, scope, {
+        action: 'unpublish',
+        entityType: 'Release',
+        entityId: release.id,
+        scheduledFor: T0,
+      }),
+    ).rejects.toThrow(/unpublishing a release/i);
+    expect(await ctx.store.scheduledActions.list(scope)).toEqual([]);
   });
 
   it('marks an action failed (not crashing) when its target cannot publish', async () => {

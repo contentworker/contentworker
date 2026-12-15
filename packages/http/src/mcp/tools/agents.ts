@@ -1,5 +1,7 @@
 import {
   AGENT_WORKFLOWS,
+  agentUsage,
+  clampCount,
   countPendingApprovals,
   createAgentSchedule,
   decideAgentReview,
@@ -7,7 +9,9 @@ import {
   getAgentReview,
   getPreviewEntry,
   listAgentReviews,
+  listAgentRuns,
   listAgentSchedules,
+  MAX_PAGE_LIMIT,
   updateAgentSchedule,
 } from '@contentworker/application';
 import {
@@ -24,6 +28,44 @@ import { ok, READ_ONLY, scopeArgs, scopeOf, type ToolContext, toolSchema } from 
 
 export function registerAgentTools(server: McpServer, t: ToolContext): void {
   const { deps, ctx, principal, guard } = t;
+  server.registerTool(
+    'agent_runs_list',
+    {
+      description: 'List recorded agent runs and decisions in this environment.',
+      inputSchema: toolSchema('agent_runs_list', () =>
+        z.object({
+          ...scopeArgs,
+          workflow: z.string().optional(),
+          limit: z.number().int().optional(),
+        }),
+      ),
+      annotations: READ_ONLY,
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      const items = await listAgentRuns(ctx, scope, {
+        workflow: args.workflow,
+        limit: clampCount(args.limit, MAX_PAGE_LIMIT, { min: 1 }),
+      });
+      return ok({ items });
+    },
+  );
+  server.registerTool(
+    'agent_runs_usage',
+    {
+      description: 'Read the run count and input and output token totals in this environment.',
+      inputSchema: toolSchema('agent_runs_usage', () =>
+        z.object({ ...scopeArgs, workflow: z.string().optional(), since: z.string().optional() }),
+      ),
+      annotations: READ_ONLY,
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      return ok(await agentUsage(ctx, scope, { workflow: args.workflow, since: args.since }));
+    },
+  );
   // --- agent schedules (recurring agent jobs) ------------------------------
   server.registerTool(
     'agent_schedule_create',

@@ -1266,7 +1266,7 @@ across; `exclude` wins), and `maxPages` defaults to 500, at most 10,000. `agentT
 agents may take in all (250,000 to 15,000,000 tokens, default 12,000,000), for good; see
 [the run's token cap](./domain-model.md#the-runs-token-cap). Every request stays on the
 origin of `source.url`. robots.txt is read for the user agent token `ContentWorker`, a crawl delay
-is honoured up to 10 s, a `4xx` answer means no rules, and a server error or no answer means
+is shared across concurrent requests to that origin. A requested delay above 10 s stops the crawl. A `4xx` answer means no rules, and a server error or no answer means
 nothing is fetched. Query strings and fragments are dropped from page URLs.
 
 Every route reads the run in the caller's scope first: a run of another environment or space is

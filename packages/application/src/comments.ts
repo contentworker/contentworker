@@ -18,8 +18,9 @@ export async function addComment(
   if (!(await ctx.store.entries.get(scope, input.entryId))) {
     throw new NotFoundError('Entry', input.entryId);
   }
-  if (input.parentId && !(await ctx.store.comments.get(scope, input.parentId))) {
-    throw new NotFoundError('Comment', input.parentId);
+  if (input.parentId !== undefined) {
+    const parent = await ctx.store.comments.get(scope, input.parentId);
+    if (parent?.entryId !== input.entryId) throw new NotFoundError('Comment', input.parentId);
   }
   const comment: Comment = {
     id: ctx.ids.newId(),

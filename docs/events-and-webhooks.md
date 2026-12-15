@@ -183,20 +183,14 @@ readers are served it while it revalidates. An alias change carries the alias na
 path's environment and the one it resolves to. `asset_renditions.changed` and
 `space_locales.changed` add the tag of every environment of the space (presets and locale settings
 belong to the space). `asset.ingested` adds the tag only when
-its `published` is true: ingest of a draft changes nothing Delivery serves. A failed enqueue is logged, counted
-(`contentworker_purge_enqueue_errors_total`) and not retried: responses then go stale for their
-60 s `max-age`.
+its `published` is true: ingest of a draft changes nothing Delivery serves. The engine acknowledges the source only after the purge queues accept the plan, including delayed media revocations. On a handoff failure it counts the failed sends, records completed dispatch in the media bucket and retries the source. Redelivery resumes purge planning from that checkpoint. Successful retries delete the marker. The existing 30-day lifecycle on `dlq/` expires any markers left after dead lettering.
 
 The delivery worker drains the queue at concurrency 1 (`drain`, `@contentworker/platform/purge`): up
 to 100 tags per purge call, a 12 s pause after each (the platform allows 5 calls a minute), at most
 40 calls per batch; the rest, or a refused call, goes back with exponential backoff. After 10
 retries a message lands in `contentworker-purge-dlq`, whose consumer (the delivery worker) keeps a
 record of the tags, counts `contentworker_purge_dead_letters_total` and drops it. Those responses age out on their
-`max-age` plus stale-while-revalidate. After each batch it requests the hottest URLs of every
-invalidated environment again, from its `HotSetDO`, so readers find them fresh
-([Architecture](./architecture.md) has the details), then sends one `delivery.refreshed` per
-space:environment it settled, merging the `refs` of the messages it acked, to `contentworker-events`
-(the delivery worker's only producer; it writes no database). The engine fans it out to webhooks
+`max-age` plus stale-while-revalidate. After each batch it may request the hottest URLs of invalidated environments again, within one shared time budget. For each source message and environment it sends a `delivery.refreshed` notice to `contentworker-events` before acknowledging that source. Retries for the same environment and source event set use the same UUID. Regrouped batches may report overlapping changes, so receivers should make revalidation idempotent. Older purge messages without provenance use their queue message id to derive the UUID. Mode `purged` means the tag was removed. Mode `refreshed` means all selected hot URLs returned successful responses and at least one was requested. Mode `invalidated` covers disabled, skipped, partial or failed warming after invalidation. Replica lag and stale-while-revalidate still apply. The engine fans it out to webhooks
 like any event; it is not a purging event. The cache layers these purges feed are
 described in [Consistency & guarantees](./consistency.md#delivery-cache).
 
@@ -213,9 +207,7 @@ file may be cached) revoke that tag, `asset_renditions.changed` revokes `cwr:<sp
 `asset.unpublished` and `asset.rights_changed` purge the `cwc:` tag of each collection holding the
 asset (at most 100, `MAX_COLLECTIONS_PURGED`); and `asset_share.revoked` revokes
 `cws:<space>:<env>:<link>`. Everything goes in one message on `contentworker-media-purge`; what was
-revoked goes again with `delaySeconds: 90` (`REVOCATION_REPURGE_SECONDS`), once the key-value
-store's 60 s read cache and replica lag have passed, so a location that re-cached a file from a
-stale gate read loses it too. The media worker drains it with the same `drain`; dead letters land in
+revoked goes again with `delaySeconds: 90` (`REVOCATION_REPURGE_SECONDS`), after the usual 60 s gate read-cache window, to evict files re-cached from a stale gate or replica. The media worker drains it with the same `drain`; dead letters land in
 `contentworker-media-purge-dlq` and are logged and kept (`contentworker_media_purge_dead_letters_total`).
 
 Before that, `dispatchEvent` runs `syncAssetGate` for `asset.published`, `asset.unpublished`,
@@ -399,7 +391,7 @@ Domain events (`packages/domain/src/events.ts`):
 | `asset_renditions.changed`                                                         | `name` (a space's rendition preset was created, replaced or deleted; every environment of the space is purged; `scope` is the environment it was changed through, so other environments' scoped hooks don't hear it)                                                                                        |
 | `space_locales.changed`                                                            | `undelivered` (the locales Delivery no longer serves; a space's locale settings changed, and every environment of the space is purged, in Delivery's cache and at the edge)                                                                                                                                 |
 | `delivery.refresh_requested`                                                       | none (a manual refresh, `requestDeliveryRefresh`, once a minute per environment; the engine invalidates the environment's delivery tag as for a publish)                                                                                                                                                    |
-| `delivery.refreshed`                                                               | `mode` (`refreshed`, `purged`), `entryIds`, `contentTypeApiIds`, `everything`, `sourceEventIds` (sent by the delivery worker straight to `contentworker-events` once a purge batch has settled and been warmed; not in the outbox; at most 100 ids per list, past which `everything`)                       |
+| `delivery.refreshed`                                                               | `mode` (`invalidated`, `refreshed`, `purged`), `entryIds`, `contentTypeApiIds`, `everything`, `sourceEventIds` (sent by the delivery worker straight to `contentworker-events` after the cache tag operation succeeds; not in the outbox; at most 100 ids per list, past which `everything`)                |
 | `asset_collection.changed`                                                         | `collectionId` (a collection was created, renamed or deleted, or its members were added, removed or reordered; also sent for each collection a deleted asset leaves; Delivery's collection read and every share page that shows it are purged)                                                              |
 | `asset_share.created` / `asset_share.revoked`                                      | `linkId` (the media origin reads the link's row itself; a revoke purges its cached page, now and after 90 s)                                                                                                                                                                                                |
 | `taxonomy.changed`                                                                 | `termKind` (`tag` or `concept`), `termId` (a tag or concept was created, changed or deleted; Delivery's taxonomy reads are purged with the scope's tag)                                                                                                                                                     |

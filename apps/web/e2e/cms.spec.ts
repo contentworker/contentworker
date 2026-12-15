@@ -2140,3 +2140,81 @@ test('ingests a PDF and opens its extracted image in the DAM', async ({ page, re
     page.getByRole('dialog').getByRole('heading', { name: /image-000\.png/ }),
   ).toBeVisible();
 });
+
+const editorialLists = [
+  {
+    path: '/taxonomy',
+    resource: 'schemes',
+    endpoint: 'taxonomy/schemes',
+    tab: 'Concepts',
+    empty: 'No schemes yet.',
+  },
+  {
+    path: '/taxonomy',
+    resource: 'concepts',
+    endpoint: 'taxonomy/concepts',
+    tab: 'Concepts',
+    empty: 'No concepts in this scheme yet.',
+  },
+  {
+    path: '/taxonomy',
+    resource: 'tags',
+    endpoint: 'taxonomy/tags',
+    tab: 'Tags',
+    empty: 'No tags yet',
+  },
+  {
+    path: '/releases',
+    resource: 'releases',
+    endpoint: 'releases',
+    tab: 'Releases',
+    empty: 'No releases yet',
+  },
+  {
+    path: '/releases',
+    resource: 'scheduled actions',
+    endpoint: 'scheduled-actions',
+    tab: 'Scheduled',
+    empty: 'Nothing scheduled',
+  },
+];
+
+for (const { path, resource, endpoint, tab, empty } of editorialLists) {
+  test(`editorial list states for ${resource}`, async ({ page }) => {
+    if (resource === 'concepts') {
+      await page.route(`**${MGMT}/taxonomy/schemes`, (route) =>
+        route.fulfill({ json: { items: [{ id: 'news', name: 'News' }] } }),
+      );
+    }
+    let response = 403;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**${MGMT}/${endpoint}*`, async (route) => {
+      await pending;
+      await route.fulfill({
+        status: response,
+        json: response === 200 ? { items: [] } : { error: { message: 'Request failed' } },
+      });
+    });
+    const open = async () => {
+      await openCms(page, path);
+      await page.getByRole('tab', { name: tab, exact: true }).click();
+    };
+    await open();
+    const panel = page.getByRole('tabpanel', { name: tab, exact: true });
+    await expect(panel.getByRole('status')).toBeVisible();
+    await expect(panel.getByText(empty, { exact: true })).toHaveCount(0);
+    release();
+    await expect(panel.getByText(`Your role can’t view ${resource} in this space.`)).toBeVisible();
+    await expect(panel.getByText(empty, { exact: true })).toHaveCount(0);
+    response = 503;
+    await open();
+    await expect(panel.getByText(`Couldn’t load ${resource}`)).toBeVisible();
+    await expect(panel.getByText(empty, { exact: true })).toHaveCount(0);
+    response = 200;
+    await panel.getByRole('button', { name: 'Try again' }).click();
+    await expect(panel.getByText(empty, { exact: true })).toBeVisible();
+  });
+}

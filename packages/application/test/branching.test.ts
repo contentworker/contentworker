@@ -138,6 +138,44 @@ describe('branch compare/merge', () => {
     expect(merged.entry.currentVersion).toBe(2); // a new version was appended
   });
 
+  it('preserves a lock committed after the merge read its target', async () => {
+    await createContentType(ctx, SYSTEM_CALLER, staging, ARTICLE);
+    const source = await createEntry(ctx, staging, {
+      contentTypeApiId: 'article',
+      fields: { title: { 'en-US': 'Source' } },
+    });
+    const id = source.entry.id;
+    await mergeEnvironments(ctx, SYSTEM_CALLER, 'shop', 'staging', 'main', {
+      contentTypes: ['article'],
+      entries: [id],
+    });
+    const get = ctx.store.entries.get.bind(ctx.store.entries);
+    const lock = {
+      field: 'body',
+      keys: ['one'],
+      depth: 'subtree',
+      freeze: 'structure',
+      lockedBy: 'editor',
+      lockedAt: ctx.clock.now().toISOString(),
+    } as const;
+    let changed = false;
+    ctx.store.entries.get = async (scope, entryId) => {
+      const snapshot = await get(scope, entryId);
+      if (!changed && scope.environmentId === 'main' && snapshot) {
+        changed = true;
+        await ctx.store.entries.setBlockLocks(scope, entryId, [lock], {
+          currentVersion: 1,
+          locks: [],
+        });
+      }
+      return snapshot;
+    };
+    await expect(
+      mergeEnvironments(ctx, SYSTEM_CALLER, 'shop', 'staging', 'main', { entries: [id] }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect((await get(main, id))?.entry).toMatchObject({ currentVersion: 1, blockLocks: [lock] });
+  });
+
   it('rejects merging an entry whose content type is missing in the target', async () => {
     await createContentType(ctx, SYSTEM_CALLER, staging, ARTICLE);
     const a = await createEntry(ctx, staging, {

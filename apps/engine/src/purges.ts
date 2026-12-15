@@ -76,7 +76,7 @@ export const REVOKING_EVENTS = new Set<string>([
 /**
  * Seconds before a revoked asset's media is purged a second time. A colo may still read the gate
  * entry it cached (KV's 60 s read cache) or a lagging D1 replica just after the first purge, and
- * cache the bytes again; by now every colo sees the removal, so the second purge is the last.
+ * cache the bytes again. The second purge targets these cached copies.
  */
 export const REVOCATION_REPURGE_SECONDS = 90;
 
@@ -304,14 +304,18 @@ export interface PurgeQueues {
 /**
  * Sends the plan: up to two delivery messages (what is purged, then what is only invalidated), one
  * media message for everything stale now, and a delayed
- * one for what was revoked. A failed send is logged, not thrown: the events it came from are
- * already handled, and retrying them would re-run every effect for a cache that ages out anyway.
+ * one for what was revoked. Report each failed destination before rejecting the handoff.
  */
 export async function sendPurges(
   queues: PurgeQueues,
   plan: PurgePlan,
   onError: (what: string, err: unknown) => void,
 ): Promise<void> {
+  const errors: unknown[] = [];
+  const failed = (what: string, err: unknown) => {
+    errors.push(err);
+    onError(what, err);
+  };
   const sends: Promise<unknown>[] = [];
   const deliveryQueue = queues.PURGE_QUEUE;
   if (deliveryQueue) {
@@ -323,13 +327,13 @@ export async function sendPurges(
     if (revoked.length > 0) {
       const message: PurgeMessage = { tags: revoked, refs: refsFor(plan, revoked) };
       sends.push(
-        deliveryQueue.send(message).catch((err: unknown) => onError('delivery purge', err)),
+        deliveryQueue.send(message).catch((err: unknown) => failed('delivery purge', err)),
       );
     }
     if (stale.length > 0) {
       const message: PurgeMessage = { tags: stale, mode: 'invalidate', refs: refsFor(plan, stale) };
       sends.push(
-        deliveryQueue.send(message).catch((err: unknown) => onError('delivery purge', err)),
+        deliveryQueue.send(message).catch((err: unknown) => failed('delivery purge', err)),
       );
     }
   }
@@ -340,16 +344,17 @@ export async function sendPurges(
   if (media.length > 0 && queue) {
     for (const tags of chunks(media)) {
       const now: PurgeMessage = { tags };
-      sends.push(queue.send(now).catch((err: unknown) => onError('media purge', err)));
+      sends.push(queue.send(now).catch((err: unknown) => failed('media purge', err)));
     }
     for (const tags of chunks([...plan.revoked])) {
       const again: PurgeMessage = { tags };
       sends.push(
         queue
           .send(again, { delaySeconds: REVOCATION_REPURGE_SECONDS })
-          .catch((err: unknown) => onError('media re-purge', err)),
+          .catch((err: unknown) => failed('media re-purge', err)),
       );
     }
   }
   await Promise.all(sends);
+  if (errors.length) throw new AggregateError(errors, 'Purge enqueue failed');
 }

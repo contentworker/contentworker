@@ -28,6 +28,8 @@ import type {
  */
 export interface McpDeps {
   readonly ctx: AppContext;
+  /** Current session bookmark, sampled after a tool's writes and audit row commit. */
+  readonly bookmark?: () => string | undefined;
   readonly ai: AIProvider;
   readonly rag: RagDeps;
   /** Asset search's indexes (as AuthDeps' `assetSearch`); absent, the RAG wiring's. */

@@ -93,7 +93,7 @@ export async function verifyWebhook(
   }
 }
 
-// --- delivery.refreshed: revalidate your own cache once ContentWorker's edge is fresh ---------
+// --- delivery.refreshed: revalidate your own cache after the edge processes a cache change ---------
 
 /** Cache tag for one entry's pages: tag your fetches with it, and `delivery.refreshed` clears it. */
 export const entryTag = (entryId: string): string => `cw:entry:${entryId}`;
@@ -104,15 +104,13 @@ export const environmentTag = (spaceId: string, environmentId: string): string =
   `cw:env:${spaceId}:${environmentId}`;
 
 /**
- * `delivery.refreshed`: an environment's Delivery cache has settled after a change, so a fetch now
- * gets the new content. Revalidate on this rather than on `entry.published`, which can reach you
- * before the edge is fresh.
+ * The cache tag operation succeeded. On current workers, refreshed also means every selected
+ * hot URL returned a successful HTTP response. Individual reads remain eventually consistent.
  */
 export interface DeliveryRefreshedEvent extends WebhookEvent {
   readonly type: 'delivery.refreshed';
   readonly scope: { readonly spaceId: string; readonly environmentId: string };
-  /** `refreshed` after a publish or edit; `purged` after an unpublish or revocation. */
-  readonly mode: 'refreshed' | 'purged';
+  readonly mode: 'invalidated' | 'refreshed' | 'purged';
   readonly entryIds: readonly string[];
   readonly contentTypeApiIds: readonly string[];
   /** Revalidate everything from this environment (the lists don't say all that changed). */

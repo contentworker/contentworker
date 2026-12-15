@@ -135,10 +135,8 @@ the same function (it has no `invalidate`, so it purges every message).
 After a batch, the consumer warms the cache (`apps/delivery/src/warm.ts`): for every
 space:environment whose tag it invalidated, it requests the hottest URLs again through `Delivery`
 (at most `CACHE_WARM_URLS` each, default 200, six at a time, within 15 s; skipped when the batch
-handed messages back, so a revocation queued behind it never waits), so readers find them
-fresh rather than being served the previous copy. A purged tag is not warmed: what it served must
-stop being served, and a read replica that hasn't caught up could render it straight back. Workers
-Caching is tiered, so one request refills the upper tier every colo's lower tier fills from. Which
+handed messages back, so a revocation queued behind it never waits). A successful warm request can still observe a lagging replica or trigger background revalidation. A purged tag is not warmed: what it served must
+stop being served, and a read replica that hasn't caught up could render it straight back. Which
 URLs: `Delivery` counts each read it renders (a miss or a revalidation; it never runs on a hit, and
 the warmer's own requests, marked `x-cw-warm`, are not counted) toward the environment's `HotSetDO`;
 each isolate holds its counts and flushes them as one weighted batch at most once a minute per
@@ -151,7 +149,7 @@ when `CACHE_WARMING` is `false` or `HOT_SET` is unbound. It counts
 `contentworker_cache_warm_requests_total{outcome}` (the `cf-cache-status` it saw) and
 `contentworker_cache_warm_skipped_total`. Then it sends `delivery.refreshed` for every
 space:environment it settled (see [Events & webhooks](./events-and-webhooks.md#delivery-cache-purges)),
-so a site that keeps its own cache revalidates once the edge is fresh. A manual refresh
+so a site can revalidate after the tag operation succeeds. The notice reports whether the selected hot URLs returned successful responses. A manual refresh
 (`POST …/delivery-cache/refresh`, `delivery_cache_refresh`) runs the same path from a
 `delivery.refresh_requested` outbox event.
 

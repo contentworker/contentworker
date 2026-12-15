@@ -807,8 +807,9 @@ route runs (the 413, a request-rate 429). The full list is in the
 
 ## Read-your-writes
 
-The api answers every request with `x-cw-bookmark`, the database session's bookmark after its
-queries, and a request that sends one back reads a database at least that fresh, even from a read
+Management and Preview responses carry `x-cw-bookmark` after database queries. A streamed MCP
+write carries the committed bookmark in its tool result’s `_meta["contentworker/bookmark"]`. Send
+the bookmark in the next request’s `x-cw-bookmark` to read at least that fresh, even from a read
 replica ([Consistency](./consistency.md#database-sessions-and-replicas)). The Management client and
 a Delivery client in `preview: true` mode do this for you:
 

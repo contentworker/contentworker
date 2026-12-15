@@ -1,4 +1,9 @@
-import { createAIAction, listAIActions, runAIAction } from '@contentworker/application';
+import {
+  createAIAction,
+  deleteAIAction,
+  listAIActions,
+  runAIAction,
+} from '@contentworker/application';
 import { SCOPES } from '@contentworker/domain';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -93,6 +98,19 @@ export function registerAiActionTools(server: McpServer, t: ToolContext): void {
           { principal },
         ),
       );
+    },
+  );
+  server.registerTool(
+    'ai_action_delete',
+    {
+      description: 'Delete a governed AI action.',
+      inputSchema: toolSchema('ai_action_delete', () => z.object({ id: z.string(), ...scopeArgs })),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentManage, scope);
+      await deleteAIAction(ctx, scope, args.id);
+      return ok({ deleted: args.id });
     },
   );
 }

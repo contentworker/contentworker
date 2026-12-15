@@ -197,6 +197,18 @@ async function consumeEvents(batch: MessageBatch, env: EdgeEnv, wired: EdgeWired
   // Delivery and media cache tags made stale by this batch, sent as one message per queue after it
   // (purges are rationed, so a burst of publishes in one space costs one tag, not one call each).
   const stale = newPurgePlan();
+  const pending: { msg: Message<unknown>; type: string }[] = [];
+  const completed: string[] = [];
+  // The existing dlq/ lifecycle expires abandoned markers 30 days after the last attempt.
+  const checkpoint = (msg: Message<unknown>) => `dlq/purge-retries/${batch.queue}/${msg.id}`;
+  const retryPurge = async (msg: Message<unknown>) => {
+    // Keep only a completion marker. The source queue retains the event and owns retry/DLQ.
+    try {
+      await env.MEDIA_BUCKET?.put(checkpoint(msg), 'dispatched');
+    } finally {
+      msg.retry();
+    }
+  };
   const handle = async (msg: Message<unknown>): Promise<void> => {
     const body = payloadOf(msg);
     if (isWebhookRetryMessage(body)) {
@@ -241,29 +253,30 @@ async function consumeEvents(batch: MessageBatch, env: EdgeEnv, wired: EdgeWired
       return;
     }
     try {
-      const runs = await consumeEvent(wired.ctx, deps, event);
-      for (const r of runs) {
-        console.log(JSON.stringify({ msg: `${r.workflow} complete`, ...r }));
+      const dispatched = msg.attempts > 1 && (await env.MEDIA_BUCKET?.head?.(checkpoint(msg)));
+      if (!dispatched) {
+        const runs = await consumeEvent(wired.ctx, deps, event);
+        for (const r of runs) {
+          console.log(JSON.stringify({ msg: `${r.workflow} complete`, ...r }));
+        }
+        if (forwardAgents && event.type === 'entry.published' && env.AGENTS_QUEUE) {
+          const job: AgentJobMessage = {
+            kind: 'agent.publish_run',
+            scope: event.scope,
+            entryId: event.entryId,
+          };
+          await env.AGENTS_QUEUE.send(job);
+        }
       }
-      if (forwardAgents && event.type === 'entry.published' && env.AGENTS_QUEUE) {
-        const job: AgentJobMessage = {
-          kind: 'agent.publish_run',
-          scope: event.scope,
-          entryId: event.entryId,
-        };
-        await env.AGENTS_QUEUE.send(job);
+      try {
+        await planPurges(wired.ctx, stale, event);
+      } catch (err) {
+        console.error('purge planning failed', redactCredentials(err));
+        await retryPurge(msg);
+        return;
       }
-      // The event's effects already ran, so a failure to plan its purges is logged, not retried:
-      // only a rendition change reads anything (the space's environments), and it has added its
-      // media tag before that read; delivery responses age out on their own.
-      await planPurges(wired.ctx, stale, event).catch((err: unknown) =>
-        console.error('purge planning failed', redactCredentials(err)),
-      );
-      metrics.count('contentworker_events_consumed_total', 1, {
-        type: event.type,
-        outcome: 'ok',
-      });
-      msg.ack();
+      pending.push({ msg, type: event.type });
+      if (dispatched) completed.push(checkpoint(msg));
     } catch (err) {
       console.error('event dispatch failed; retrying', err);
       metrics.count('contentworker_events_consumed_total', 1, {
@@ -275,12 +288,20 @@ async function consumeEvents(batch: MessageBatch, env: EdgeEnv, wired: EdgeWired
   };
   // One entry's events in order; different entries (and scopes) side by side.
   await runInLanes(batch.messages, eventLane, handle, EVENT_LANES);
-  // Not fatal: delivery responses go stale for at most their max-age (60s); media for a revoked
-  // asset stays cached until the media Worker's cache lets it go, so that one is counted.
-  await sendPurges(env, stale, (what, err) => {
-    console.error(`${what} enqueue failed`, redactCredentials(err));
-    metrics.count('contentworker_purge_enqueue_errors_total', 1, { queue: what });
-  });
+  try {
+    await sendPurges(env, stale, (what, err) => {
+      console.error(`${what} enqueue failed`, redactCredentials(err));
+      metrics.count('contentworker_purge_enqueue_errors_total', 1, { queue: what });
+    });
+  } catch {
+    await Promise.all(pending.map(({ msg }) => retryPurge(msg)));
+    return;
+  }
+  for (const { msg, type } of pending) {
+    msg.ack();
+    metrics.count('contentworker_events_consumed_total', 1, { type, outcome: 'ok' });
+  }
+  if (completed.length) await env.MEDIA_BUCKET?.delete(completed);
 }
 
 /**

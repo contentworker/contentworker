@@ -541,7 +541,14 @@ describe('promotions over MCP', () => {
       (r.content as { text: string }[])[0]?.text ?? '';
     const body = (r: Awaited<ReturnType<Client['callTool']>>) => JSON.parse(text(r) || '{}');
     const ada = await connect(deps, person('ada'));
-    const grace = await connect(deps, person('grace'));
+    let bookmark = 'before';
+    const grace = await connect({ ...deps, bookmark: () => bookmark }, person('grace'));
+    const transition = deps.ctx.store.promotions.transition.bind(deps.ctx.store.promotions);
+    deps.ctx.store.promotions.transition = async (...args) => {
+      const promotion = await transition(...args);
+      if (promotion?.status === 'failed') bookmark = 'after-failure';
+      return promotion;
+    };
     const ask = async (entries: string[]) =>
       body(
         await ada.callTool({
@@ -566,6 +573,7 @@ describe('promotions over MCP', () => {
     deps.ctx.store.entries.create = create;
     // An error result, as REST's 409, carrying the record.
     expect(approved.isError).toBe(true);
+    expect(approved._meta).toMatchObject({ 'contentworker/bookmark': 'after-failure' });
     expect(body(approved).error).toMatchObject({
       code: 'promotion_failed',
       promotion: {

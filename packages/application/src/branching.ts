@@ -330,7 +330,14 @@ export async function mergeEnvironments(
     }
   }
 
-  for (const p of order) await applyEntry(ctx, tgt, p);
+  for (const p of order) {
+    try {
+      await applyEntry(ctx, tgt, p);
+    } catch (err) {
+      if (!(err instanceof TransactionConflictError)) throw err;
+      throw new ConflictError(`Entry "${p.entryId}" changed during the merge. Read it again.`);
+    }
+  }
 
   return {
     mergedContentTypes: types.map((t) => t.next.apiId),
@@ -534,12 +541,14 @@ async function applyEntry(ctx: AppContext, tgt: Scope, p: PlannedEntry): Promise
     createdBy: actor,
   };
   if (trashed) {
-    await ctx.store.entries.saveVersion(tgt, entry, version);
+    await ctx.store.entries.saveVersion(tgt, entry, version, {
+      blockLocks: existing.blockLocks ?? [],
+    });
     return;
   }
   await assertClaimsFree(ctx.store.entries, tgt, p.claims, entryId);
   await ctx.store.withTransaction(async (tx) => {
-    await tx.entries.saveVersion(tgt, entry, version);
+    await tx.entries.saveVersion(tgt, entry, version, { blockLocks: existing.blockLocks ?? [] });
     // Replace rather than add: a value the source no longer holds is given back.
     await tx.entries.replaceUniqueClaims(tgt, entryId, p.claims);
   });

@@ -39,11 +39,10 @@ export default defineConfig(async () => ({
         // entrypoint to a dynamically-loaded worker cannot cross a Worker
         // boundary — "the system does not know how to reload this Worker from
         // scratch". Loading from the fixture worker's own handler does not help,
-        // because that handler is reached through the same proxy. So the plugin
-        // sandbox's isolation properties stay verified against a real
-        // `wrangler dev` worker by hand, and the adapter's unit tests pin the
-        // configuration it asks for. Revisit when the pool exposes an
-        // in-isolate binding.
+        // because that handler is reached through the same proxy. The adapter's
+        // plugins-cf-loader/workerd.test.ts runs the production loader and RPC
+        // wrapper from a standalone local worker. Unit tests cover its binding
+        // configuration. Revisit when the pool exposes an in-isolate binding.
         durableObjects: {
           LIVE_HUB: 'LiveHubDO',
           AUTH_LIMITER: 'RateLimiterDO',

@@ -2,6 +2,9 @@ import {
   createConcept,
   createScheme,
   createTag,
+  deleteConcept,
+  deleteScheme,
+  deleteTag,
   getDeliveredConcept,
   getDeliveredTag,
   listConceptsWithUsage,
@@ -278,7 +281,7 @@ export function registerTaxonomyTools(server: McpServer, t: ToolContext): void {
     'schedule_action',
     {
       description:
-        "Schedule a publish/unpublish of an entry or release for a future ISO-8601 instant. A publish a gated workflow covers is refused (publish_gated) now, and fails if gating is on when it fires. Your role must grant the action on the entry's type (or every release member's).",
+        "Schedule an entry publish/unpublish or a release publish for a future ISO-8601 instant. A publish a gated workflow covers is refused (publish_gated) now, and fails if gating is on when it fires. Your role must grant the action on the entry's type (or every release member's).",
       inputSchema: toolSchema('schedule_action', () =>
         z.object({
           action: z.enum(['publish', 'unpublish']),
@@ -304,6 +307,53 @@ export function registerTaxonomyTools(server: McpServer, t: ToolContext): void {
           { principal: t.principal },
         ),
       );
+    },
+  );
+  server.registerTool(
+    'taxonomy_delete_scheme',
+    {
+      description: 'Delete a taxonomy scheme.',
+      inputSchema: toolSchema('taxonomy_delete_scheme', () =>
+        z.object({ id: z.string(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentManage, scope);
+      await deleteScheme(ctx, scope, args.id);
+      return ok({ deleted: args.id });
+    },
+  );
+
+  server.registerTool(
+    'taxonomy_delete_concept',
+    {
+      description: 'Delete a taxonomy concept.',
+      inputSchema: toolSchema('taxonomy_delete_concept', () =>
+        z.object({ id: z.string(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentManage, scope);
+      await deleteConcept(ctx, scope, args.id);
+      return ok({ deleted: args.id });
+    },
+  );
+
+  server.registerTool(
+    'taxonomy_delete_tag',
+    {
+      description: 'Delete a taxonomy tag.',
+      inputSchema: toolSchema('taxonomy_delete_tag', () =>
+        z.object({ id: z.string(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentManage, scope);
+      await deleteTag(ctx, scope, args.id);
+      return ok({ deleted: args.id });
     },
   );
 }

@@ -44,7 +44,7 @@ launch.
 
 ## Schedule a publish
 
-Schedule an entry or a release to publish or unpublish at a time. In the admin, a release has an
+Schedule an entry to publish or unpublish, or schedule a release to apply its members’ publish and unpublish actions together. In the admin, a release has an
 **Or schedule for** field and a **Schedule** button, and the **Scheduled** tab on **Releases**
 lists and cancels pending actions. For an entry, or from a script:
 
@@ -63,8 +63,11 @@ curl -s "$API/spaces/$SPACE/environments/main/scheduled-actions" \
 scheduled to publish but not to unpublish. Your role must grant the action on the entry's type, or
 on every member's type for a release, and it is checked when the action is created: withdrawing the
 permission later doesn't cancel it, so cancel the action to stop it.
-The MCP tool is `schedule_action`. Scheduled actions are listed under `GET …/scheduled-actions` and
-cancelled with `DELETE …/scheduled-actions/{id}` until they run.
+Create, list and cancel schedules with the MCP tools `schedule_action`, `scheduled_actions_list`
+and `scheduled_action_cancel`. Over HTTP, list schedules with `GET …/scheduled-actions` and cancel
+one with `DELETE …/scheduled-actions/{id}`. A successful cancellation prevents publication even
+if the scheduler has already read the action. Once publication commits, cancellation returns
+`400 invalid_state`.
 
 A scheduled publish of an entry or release a [gated workflow](/guides/workflows/#gate-publishing)
 covers is refused when you create it (`409 publish_gated`). If gating is switched on afterwards,

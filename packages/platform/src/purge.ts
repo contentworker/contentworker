@@ -38,6 +38,8 @@ type Purge = (tags: string[]) => Promise<{ success: boolean; skipped?: true; pur
 export interface DrainOps {
   readonly purge: Purge;
   readonly invalidate?: Purge;
+  /** Take ownership of the ack when another queue handoff must finish first. */
+  readonly settled?: (message: Message<PurgeMessage>) => void;
 }
 
 /** Tags a drain settled, by how; what the caller may now refresh. */
@@ -114,11 +116,14 @@ export async function drain(
         return result();
       }
       calls++;
-      for (const t of chunk) done[r.purged ? 'purge' : mode].add(t);
-      if (!r.skipped) await wait(PURGE_PACE_MS);
+      if (!r.skipped) {
+        for (const t of chunk) done[r.purged ? 'purge' : mode].add(t);
+        await wait(PURGE_PACE_MS);
+      }
     }
     for (const m of take) {
-      m.ack();
+      if (typeof ops !== 'function' && ops.settled) ops.settled(m);
+      else m.ack();
       refs.push(...(m.body.refs ?? []));
     }
   }
