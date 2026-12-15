@@ -51,7 +51,7 @@ Everything below is built and tested on v2.
   checks run in the engine too), CSV, JSON and WordPress import, and whole-space import from the
   JSON space export format (model, locales, tags, entries with links remapped, asset files copied).
 - **Site migration: discovery and clustering.** A run reads a published website from its sitemap
-  or a same-origin crawl (path globs, a page cap, robots.txt and its crawl delay kept, private
+  or a same-origin crawl (path globs, a page cap, robots.txt and shared per-origin pacing, with crawls declined above a ten-second delay, private
   addresses refused), fetches its pages a bounded batch at a time into object storage, and groups
   them into templates by structure. REST (`…/migrations/runs`), eight MCP tools
   (`migration_*`), the management SDK (`migrations`), `contentworker migrate`, the `site-migration`
@@ -132,8 +132,7 @@ Everything below is built and tested on v2.
   recovery codes, self-service password reset by an emailed code, with the person forwarded to the
   api as a signed `x-cw-principal`.
 - **APIs.** Management, Preview and Delivery REST, GraphQL, live SSE through a stateful edge object,
-  OpenAPI 3.1 with a Scalar explorer, and the MCP server (288 tools, including the three docs
-  tools, plus skills).
+  OpenAPI 3.1 with a Scalar explorer, and the MCP server with scope-filtered tools and agent skills.
 - **Delivery at the edge.** An uncached gateway that authenticates every request (principal
   cached at the edge) in front of an edge-cached entrypoint keyed by visibility profile, with ETags,
   `stale-while-revalidate`, and one coalesced tag per space and environment, drained
@@ -141,16 +140,16 @@ Everything below is built and tested on v2.
   revalidates), unpublishes and revocations purge it. After an invalidation the hottest URLs of
   that environment are requested again (ranked per environment by a stateful edge object, off with
   `CACHE_WARMING=false`), then a `delivery.refreshed` webhook names what changed, so a site's own
-  cache can revalidate once the edge is fresh (`handleDeliveryRefreshed` in the SDK). A manual
+  cache can revalidate after the purge or invalidation. Its mode distinguishes a completed warm-up from invalidation alone (`handleDeliveryRefreshed` in the SDK). A manual
   refresh (`…/delivery-cache/refresh`, `delivery_cache_refresh`) does the same on demand. Lists
   apply content-type grants before paging, and entries take field projection. Reads use
   read-replica sessions.
-- **Read-your-writes.** The api returns the database session bookmark in `x-cw-bookmark`; a client
-  that sends it back reads at least that fresh.
+- **Read-your-writes.** Management and Preview return the database session bookmark in `x-cw-bookmark`.
+  A streamed MCP write returns its committed bookmark in the tool result’s `_meta["contentworker/bookmark"]`.
+  Sending the value in the next request’s `x-cw-bookmark` reads at least that fresh.
 - **SDK.** One npm package, `@contentworker/sdk` (0.5.0): Delivery and Preview, rich text,
   webhooks, redirects, inline editing, blocks, live preview, Next.js draft mode, React, Vue, edge,
-  React Native (an offline cache per feed, with delta syncs and a full reconciliation at least
-  daily), Management and codegen as subpaths, and the `contentworker` CLI as its binary.
+  React Native (an offline cache per feed, with delta syncs and a full reconciliation on the first sync after 24 hours by default), Management and codegen as subpaths, and the `contentworker` CLI as its binary.
 - **Operations.** Self-hosting: `.env` settings rendered by `scripts/install.ts`, idempotent setup
   (`pnpm contentworker:setup`), and `pnpm contentworker:deploy` (engine → media → api → delivery →
   web) with a point-in-time recovery bookmark before its migrations, smoke and latency checks, and
@@ -619,11 +618,8 @@ From the live preview spec and a review of a second implementation of its channe
   is on, ignored parts listed where they lie. With unsaved edits both show the draft, marked
   Unsaved: the exact request before Save. CodeMirror 6 (`@codemirror/*`, `@lezer/highlight`) is a
   lazy chunk fetched when a code view opens; no route ships it.
-- [ ] **Merge holds to the locks it read.** A merge's entry write (`applyEntry` in
-  `packages/application/src/branching.ts`) doesn't carry the block-lock guard `saveEntryDraft`
-  does, so a lock set between the merge's read and its write is overwritten without a `409`. Not
-  a hole (the merger holds `lock` and could lift it), but a lost race should be a conflict. Pass
-  the guard, with a test that sets a lock mid-merge.
+- [x] **Merge holds to the locks it read.** If the target's block locks change before a merge
+  writes its version, the write is refused with a conflict.
 
 Checked against the merged channel and not needed:
 
@@ -700,8 +696,8 @@ Editing:
   field grants on each.
 - [ ] **Autosave.** Debounced drafts buffered in the M3 entry-lock object, not a version per
   keystroke: the database has one writer and versions are append-only.
-- [ ] **Manual entry ordering.** Drag and drop on fractional index keys, with a sort key Delivery can
-  order by.
+- [ ] **Drag-and-drop entry ordering in the admin.** REST and MCP already move entries on fractional
+  index keys, and Delivery can sort by that order.
 - [ ] **Copy to locale.**
 
 Model and query:

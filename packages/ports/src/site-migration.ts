@@ -318,3 +318,19 @@ export interface SiteDiscovery {
   /** Set when robots.txt couldn't be read, so nothing was: try again later. */
   readonly unavailable?: string;
 }
+
+/** One paced fetch or robots probe at a time per origin, across workers and spaces. */
+export interface CrawlPacer {
+  acquire(
+    origin: string,
+    now: number,
+    request: {
+      id: string;
+      timeoutMs: number;
+      robots: boolean;
+      delayMs: number;
+    },
+  ): Promise<{ waitMs: number } | { leased: boolean }>;
+  /** A fresh robots response replaces the delay. Other completions keep the known policy. */
+  finish(origin: string, id: string, now: number, delayMs?: number): Promise<void>;
+}

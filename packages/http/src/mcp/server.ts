@@ -259,6 +259,12 @@ export function buildServer(
   server.registerTool = ((name: string, config: unknown, handler: (...a: unknown[]) => unknown) => {
     const declared = declaredArgs((config as { inputSchema?: unknown }).inputSchema);
     const readOnly = declaresReadOnly(config);
+    const withBookmark = (result: unknown) => {
+      const bookmark = !readOnly && deps.bookmark?.();
+      if (!bookmark || !result || typeof result !== 'object') return result;
+      const response = result as { _meta?: Record<string, unknown> };
+      return { ...response, _meta: { ...response._meta, 'contentworker/bookmark': bookmark } };
+    };
     return register(
       name,
       config as never,
@@ -293,10 +299,10 @@ export function buildServer(
                 via,
               });
             }
-            return result;
+            return withBookmark(result);
           });
         } catch (err) {
-          if (err instanceof ValidationError) return validationResult(err);
+          if (err instanceof ValidationError) return withBookmark(validationResult(err));
           // A refusal that says what was refused (a read-only field, the version a save was made
           // from, the AI capability turned off) answers as REST's 403 or 409 body, so a client
           // reads its details, not its words.
@@ -304,14 +310,20 @@ export function buildServer(
             ((err instanceof ForbiddenError || err instanceof ConflictError) &&
               err.details !== undefined) ||
             err instanceof AiCapabilityDisabledError ||
-            err instanceof AiProjectInUseError
-          )
-            return { ...ok(toHttpError(err).body), isError: true as const };
-          // An apply that stopped partway: REST's 409 body, so the caller gets the failed record.
-          if (err instanceof PromotionFailedError) {
-            return { ...ok(toHttpError(err).body), isError: true as const };
+            err instanceof AiProjectInUseError ||
+            // A failed apply persists its progress and exposes the record for a follow-up read.
+            err instanceof PromotionFailedError
+          ) {
+            return withBookmark({ ...ok(toHttpError(err).body), isError: true });
           }
-          throw toolFailure(name, err);
+          const failure = toolFailure(name, err);
+          if (readOnly) throw failure;
+          return withBookmark({
+            content: [
+              { type: 'text', text: failure instanceof Error ? failure.message : String(failure) },
+            ],
+            isError: true,
+          });
         }
       }) as never,
     );

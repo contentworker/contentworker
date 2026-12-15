@@ -92,6 +92,29 @@ describe('finer content actions over HTTP: delete and unpublish', () => {
     await app.request(`${M}/content-types/post/published`, { method: 'POST', headers: admin });
   });
 
+  it('rejects a release-wide unpublish without leaving a pending action', async () => {
+    const release = await app.request(`${M}/releases`, {
+      method: 'POST',
+      headers: admin,
+      body: JSON.stringify({ title: 'Launch' }),
+    });
+    const { id } = (await release.json()) as { id: string };
+    const refused = await app.request(`${M}/scheduled-actions`, {
+      method: 'POST',
+      headers: admin,
+      body: JSON.stringify({
+        action: 'unpublish',
+        entityType: 'Release',
+        entityId: id,
+        scheduledFor: '2099-01-01T00:00:00Z',
+      }),
+    });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('Unpublishing a release');
+    const listed = await app.request(`${M}/scheduled-actions`, { headers: admin });
+    expect(await listed.json()).toEqual({ items: [] });
+  });
+
   it('stores deniedActions on a role, and refuses delete or unpublish listed as actions', async () => {
     const created = await app.request('/spaces/s1/roles', {
       method: 'POST',

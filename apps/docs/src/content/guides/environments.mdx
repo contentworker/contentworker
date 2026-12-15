@@ -29,8 +29,7 @@ curl -s "$API/spaces/$SPACE/environments" \
 ```
 
 A new environment is **empty**: no content types, entries or assets. List environments with
-`GET /spaces/{space}/environments`. There is no MCP tool to create one; clone into an existing
-empty environment instead.
+`GET /spaces/{space}/environments`. From MCP, use `environment_create` to create one and `environments_list` to list them.
 
 ## Clone another environment
 

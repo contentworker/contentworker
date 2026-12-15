@@ -81,6 +81,26 @@ describe('comments', () => {
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it('leaves the thread unchanged when a reply names a parent on another entry', async () => {
+    const first = await seedEntry(ctx);
+    const second = await seedEntry(ctx);
+    const parent = await addComment(ctx, scope, {
+      entryId: first.entry.id,
+      body: 'A',
+      author: 'a',
+    });
+    await expect(
+      addComment(ctx, scope, {
+        entryId: second.entry.id,
+        parentId: parent.id,
+        body: 'B',
+        author: 'b',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(await listComments(ctx, scope, second.entry.id)).toEqual([]);
+    expect(await listComments(ctx, scope, first.entry.id)).toEqual([parent]);
+  });
+
   it('deletes a comment', async () => {
     const entry = await seedEntry(ctx);
     const c = await addComment(ctx, scope, { entryId: entry.entry.id, body: 'temp', author: 'a' });

@@ -1,8 +1,7 @@
 /**
  * Cache warming: after an invalidation, the delivery Worker requests the hottest URLs of each
- * space:environment it touched again, through the cached entrypoint, so readers find them fresh
- * instead of being served the previous copy. Workers Caching is tiered, so one request from here refills the upper tier
- * that every colo's lower tier fills from.
+ * space:environment it touched again through the cached entrypoint. The result describes the
+ * HTTP responses to those requests. Cache propagation and replica visibility remain asynchronous.
  *
  * Which URLs: the cached entrypoint counts each read it renders (a miss or a revalidation; it
  * never runs on a hit) toward the space:environment's HotSetDO, batched per isolate. Best effort
@@ -17,6 +16,7 @@ import {
   type ProfilePrincipal,
   profilePrincipal,
 } from '@contentworker/platform/hot-urls';
+import type { PurgeMessage } from '@contentworker/platform/messages';
 import { deliveryScopeTag, PURGE_REF_IDS, type PurgeRef } from '@contentworker/platform/messages';
 import type { makeMetrics } from '@contentworker/platform/metrics';
 import type { Drained } from '@contentworker/platform/purge';
@@ -171,7 +171,7 @@ export async function warm(
         // Read to the end: the cache stores the response as it streams through.
         await res.arrayBuffer();
         outcome = res.headers.get('cf-cache-status')?.toLowerCase() ?? String(res.status);
-        if (res.status >= 500) failed++;
+        if (!res.ok) failed++;
       } catch (err) {
         failed++;
         outcome = 'error';
@@ -194,7 +194,10 @@ export type RefreshedNotice = Omit<DeliveryRefreshedEvent, 'id' | 'occurredAt'>;
  * invalidated, merging what every settled message said changed there. A tag no message described
  * (an engine that predates refs) is announced as `everything`.
  */
-export function refreshedNotices(drained: Drained): RefreshedNotice[] {
+export function refreshedNotices(
+  drained: Drained,
+  warmed: ReadonlySet<string> = new Set(),
+): RefreshedNotice[] {
   const byTag = new Map<string, PurgeRef[]>();
   for (const r of drained.refs) {
     const tag = deliveryScopeTag(r.spaceId, r.environmentId);
@@ -212,7 +215,7 @@ export function refreshedNotices(drained: Drained): RefreshedNotice[] {
     out.push({
       type: 'delivery.refreshed',
       scope,
-      mode: purged.has(tag) ? 'purged' : 'refreshed',
+      mode: purged.has(tag) ? 'purged' : warmed.has(tag) ? 'refreshed' : 'invalidated',
       entryIds: big ? [] : [...entryIds],
       contentTypeApiIds: big ? [] : [...types],
       everything: big || refs.length === 0 || refs.some((r) => r.everything),
@@ -220,4 +223,59 @@ export function refreshedNotices(drained: Drained): RefreshedNotice[] {
     });
   }
   return out;
+}
+
+/**
+ * A UUIDv8 derived from the scope and originating changes survives either queue handoff being
+ * retried, including a duplicate engine send that receives a new purge queue message id.
+ * Old messages without refs and messages with possibly truncated provenance use their queue id.
+ */
+async function noticeId(notice: RefreshedNotice, messageId: string): Promise<string> {
+  const sources = notice.sourceEventIds;
+  const origin =
+    sources.length && sources.length < PURGE_REF_IDS
+      ? ['events', ...sources.toSorted()]
+      : ['queue', messageId];
+  const key = JSON.stringify([
+    'delivery.refreshed',
+    notice.scope.spaceId,
+    notice.scope.environmentId,
+    ...origin,
+  ]);
+  const bytes = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)),
+    0,
+    16,
+  );
+  bytes[6] = ((bytes[6] as number) & 0x0f) | 0x80;
+  bytes[8] = ((bytes[8] as number) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** One notice per source message and scope gives a retry the same identity even in a new batch. */
+export async function announceRefreshes(
+  pending: readonly Message<PurgeMessage>[],
+  drained: Drained,
+  warmed: ReadonlySet<string>,
+  events: Pick<Queue, 'send'> | undefined,
+): Promise<void> {
+  for (const msg of pending) {
+    const tags = new Set(msg.body.tags);
+    const notices = refreshedNotices(
+      {
+        purged: drained.purged.filter((tag) => tags.has(tag)),
+        invalidated: drained.invalidated.filter((tag) => tags.has(tag)),
+        refs: msg.body.refs ?? [],
+        retried: 0,
+      },
+      warmed,
+    );
+    for (const notice of notices) {
+      if (!events) throw new Error('Missing events queue for delivery.refreshed');
+      const id = await noticeId(notice, msg.id);
+      await events.send({ ...notice, id, occurredAt: msg.timestamp.toISOString() });
+    }
+    msg.ack();
+  }
 }

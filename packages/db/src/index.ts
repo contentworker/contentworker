@@ -1,3 +1,4 @@
+export { createCrawlPacer } from './crawl-pacer';
 export * from './exec';
 export { buildFilterPrefilter, buildSearchPrefilter, likePattern } from './query-pushdown';
 export * as schema from './schema';

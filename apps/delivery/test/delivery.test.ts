@@ -75,6 +75,18 @@ const msg = (tags: string[], at = 0, mode?: 'purge' | 'invalidate'): Msg => ({
 const batch = (messages: Msg[]) => ({ messages }) as unknown as MessageBatch<{ tags: string[] }>;
 
 describe('purge drain', () => {
+  it('leaves acknowledgements to the handoff and omits skipped cache operations', async () => {
+    const source = msg(['cw:s:main']);
+    const pending: unknown[] = [];
+    const result = await drain(batch([source]), {
+      purge: async () => ({ success: true, skipped: true }),
+      settled: (m) => pending.push(m),
+    });
+    expect(source.acked).toBe(false);
+    expect(pending).toEqual([source]);
+    expect(result.purged).toEqual([]);
+  });
+
   it('coalesces duplicate tags across messages into one paced call', async () => {
     const calls: string[][] = [];
     const ms = [msg(['cw:s1:main']), msg(['cw:s1:main', 'cw:s2:main'], 1)];

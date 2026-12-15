@@ -36,7 +36,7 @@ The [OpenAPI explorer](/api/) lets you browse it and send requests.
   has a `total`, it is the number of items in the response, not the number of matches, so keep
   paging until a page comes back with fewer than `limit`.
 - **Errors** are described in [Errors](#errors) below.
-- **Read your writes**: every API response carries an `x-cw-bookmark` header. Send the last value
+- **Read your writes**: Management and Preview database responses carry an `x-cw-bookmark` header. Send the last value
   back on your next request and its reads are at least that fresh, even when a read replica
   answers.
 - **Scopes**: each operation needs one [permission scope](/reference/scopes/), checked against the

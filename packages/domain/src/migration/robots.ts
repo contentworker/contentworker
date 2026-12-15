@@ -9,7 +9,7 @@ import { compileWildcard, matchWildcard, type Wildcard } from './wildcard';
 
 /** The product token a run announces in its User-Agent and matches robots.txt groups by. */
 export const MIGRATION_CRAWLER_TOKEN = 'ContentWorker';
-/** Longest crawl delay honoured, seconds: a larger one is capped rather than stalling the run. */
+/** Longest crawl delay honoured, seconds: the site source declines a larger one. */
 export const MAX_CRAWL_DELAY_SECONDS = 10;
 
 export interface RobotsRule {
@@ -130,9 +130,9 @@ export function robotsAllows(
   return best ? best.allow : true;
 }
 
-/** The delay between requests the site asks of the token, capped; 0 when it asks none. */
+/** The delay between requests the site asks of the token; 0 when it asks none. */
 export function robotsCrawlDelay(robots: Robots, token = MIGRATION_CRAWLER_TOKEN): number {
-  return Math.min(compiledFor(robots, token)?.crawlDelay ?? 0, MAX_CRAWL_DELAY_SECONDS);
+  return compiledFor(robots, token)?.crawlDelay ?? 0;
 }
 
 // Rules and paths are compared percent-decoded, so `/caf%C3%A9` and `/café` are the same path.

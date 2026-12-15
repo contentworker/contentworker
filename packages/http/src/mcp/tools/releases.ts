@@ -1,9 +1,13 @@
 import {
   addEntryToRelease,
+  cancelScheduledAction,
   createRelease,
+  deleteRelease,
   getRelease,
   listReleases,
+  listScheduledActions,
   publishRelease,
+  removeEntryFromRelease,
 } from '@contentworker/application';
 import { SCOPES } from '@contentworker/domain';
 import type { McpServer } from '@modelcontextprotocol/server';
@@ -105,6 +109,66 @@ export function registerReleaseTools(server: McpServer, t: ToolContext): void {
     async (args) => {
       guard(SCOPES.contentPublish, scopeOf(args));
       return ok(await publishRelease(ctx, scopeOf(args), args.id, { principal: t.principal }));
+    },
+  );
+  server.registerTool(
+    'releases_delete',
+    {
+      description: 'Delete an unpublished release.',
+      inputSchema: toolSchema('releases_delete', () => z.object({ id: z.string(), ...scopeArgs })),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentWrite, scope);
+      await deleteRelease(ctx, scope, args.id);
+      return ok({ deleted: args.id });
+    },
+  );
+
+  server.registerTool(
+    'releases_remove_entry',
+    {
+      description: 'Remove an entry from an open release.',
+      inputSchema: toolSchema('releases_remove_entry', () =>
+        z.object({ releaseId: z.string(), entryId: z.string(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentWrite, scope);
+      t.auditTarget.set(args, args.releaseId);
+      return ok(await removeEntryFromRelease(ctx, scope, args.releaseId, args.entryId));
+    },
+  );
+
+  server.registerTool(
+    'scheduled_actions_list',
+    {
+      description: 'List scheduled actions, optionally filtered by status.',
+      inputSchema: toolSchema('scheduled_actions_list', () =>
+        z.object({ status: z.string().optional(), ...scopeArgs }),
+      ),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.previewRead, scope);
+      return ok(await listScheduledActions(ctx, scope, { status: args.status }));
+    },
+  );
+
+  server.registerTool(
+    'scheduled_action_cancel',
+    {
+      description: 'Cancel a pending scheduled action.',
+      inputSchema: toolSchema('scheduled_action_cancel', () =>
+        z.object({ id: z.string(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentPublish, scope);
+      return ok(await cancelScheduledAction(ctx, scope, args.id));
     },
   );
 }

@@ -7,6 +7,7 @@ import {
   createEntry,
   createSpace,
   publishContentType,
+  recordAgentRun,
   SYSTEM_CALLER,
 } from '@contentworker/application';
 import type { Principal } from '@contentworker/domain';
@@ -102,6 +103,126 @@ describe('MCP tools (end-to-end over the in-memory transport)', () => {
   beforeEach(async () => {
     deps = makeDeps();
     await seed(deps);
+  });
+
+  async function asAdmin() {
+    const client = await connect(deps, adminPrincipal);
+    return async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+      return payload(result);
+    };
+  }
+
+  it('removes a release member, cancels an entry publish and deletes the open release', async () => {
+    const call = await asAdmin();
+    const { entry } = await createEntry(deps.ctx, scope, {
+      contentTypeApiId: 'article',
+      fields: { title: { 'en-US': 'Launch' } },
+    });
+    const { id } = (await call('releases_create', { title: 'Launch' })) as { id: string };
+    await call('releases_add_entry', { releaseId: id, entryId: entry.id });
+    await call('releases_remove_entry', { releaseId: id, entryId: entry.id });
+    expect(await call('releases_get', { id })).toMatchObject({ items: [] });
+    const action = (await call('schedule_action', {
+      entityType: 'Entry',
+      entityId: entry.id,
+      action: 'publish',
+      scheduledFor: '2099-01-01T00:00:00Z',
+    })) as { id: string };
+    expect(await call('scheduled_actions_list', { status: 'pending' })).toMatchObject([
+      { id: action.id },
+    ]);
+    await call('scheduled_action_cancel', { id: action.id });
+    expect(await call('scheduled_actions_list', { status: 'canceled' })).toMatchObject([
+      { id: action.id },
+    ]);
+    await call('releases_delete', { id });
+    expect(await call('releases_list')).toEqual([]);
+  });
+
+  it('requires read on the entry to manage its task and comment', async () => {
+    const call = await asAdmin();
+    const { entry } = await createEntry(deps.ctx, scope, {
+      contentTypeApiId: 'article',
+      fields: { title: { 'en-US': 'Review' } },
+    });
+    const input = { entryId: entry.id, body: 'Check the title' };
+    const comment = (await call('comments_add', input)) as { id: string };
+    const task = (await call('tasks_create', input)) as { id: string };
+    const { id } = task;
+    await call('tasks_resolve', { id });
+    const restricted = await connect(deps, {
+      ...adminPrincipal,
+      contentGrants: [{ contentTypeApiId: 'other', actions: ['read'] }],
+    });
+    for (const [name, args] of [
+      ['comments_delete', { id: comment.id }],
+      ['tasks_delete', { id }],
+      ['tasks_reassign', { id, assignee: 'editor' }],
+      ['tasks_reopen', { id }],
+    ] as const) {
+      expect((await restricted.callTool({ name, arguments: args })).isError, name).toBe(true);
+    }
+    await call('comments_delete', { id: comment.id });
+    expect(await call('comments_list', { entryId: entry.id })).toEqual([]);
+    await call('tasks_reopen', { id });
+    await call('tasks_reassign', { id, assignee: 'editor' });
+    expect(await call('tasks_list', { entryId: entry.id })).toMatchObject([
+      { id, status: 'open', assignee: 'editor' },
+    ]);
+    await call('tasks_delete', { id });
+    expect(await call('tasks_list', { entryId: entry.id })).toEqual([]);
+  });
+
+  it('creates an environment and removes taxonomy and AI action definitions', async () => {
+    const call = await asAdmin();
+    await call('environment_create', { id: 'stage', name: 'Staging' });
+    expect(await deps.ctx.store.spaces.listEnvironments(SPACE)).toContainEqual(
+      expect.objectContaining({ id: 'stage', name: 'Staging' }),
+    );
+    const scheme = (await call('taxonomy_create_scheme', { name: 'Topics' })) as { id: string };
+    const concept = (await call('taxonomy_create_concept', {
+      schemeId: scheme.id,
+      prefLabel: 'News',
+    })) as { id: string };
+    const tag = (await call('taxonomy_create_tag', { name: 'Feature' })) as { id: string };
+    const action = (await call('ai_action_create', {
+      name: 'Summarize',
+      promptTemplate: 'Summarize {{text}}',
+    })) as { id: string };
+    await call('taxonomy_delete_tag', { id: tag.id });
+    await call('taxonomy_delete_concept', { id: concept.id });
+    await call('taxonomy_delete_scheme', { id: scheme.id });
+    await call('ai_action_delete', { id: action.id });
+    const { taxonomy, aiActions } = deps.ctx.store;
+    expect(await taxonomy.getTag(scope, tag.id)).toBeNull();
+    expect(await taxonomy.getConcept(scope, concept.id)).toBeNull();
+    expect(await taxonomy.getScheme(scope, scheme.id)).toBeNull();
+    expect(await aiActions.get(scope, action.id)).toBeNull();
+  });
+
+  it('refuses scoped editorial tools to a token without their scopes', async () => {
+    const client = await connect(deps, { ...adminPrincipal, scopes: [] });
+    for (const name of [
+      'releases_delete',
+      'releases_remove_entry',
+      'scheduled_actions_list',
+      'scheduled_action_cancel',
+      'environment_create',
+      'taxonomy_delete_tag',
+      'taxonomy_delete_concept',
+      'taxonomy_delete_scheme',
+      'ai_action_delete',
+      'redirects_export',
+    ]) {
+      const result = await client.callTool({
+        name,
+        arguments: { id: 'x', releaseId: 'x', entryId: 'x' },
+      });
+      expect(result.isError, name).toBe(true);
+      expect(JSON.stringify(result.content), name).toMatch(/scope/i);
+    }
   });
 
   it('lists content types', async () => {
@@ -409,6 +530,44 @@ describe('MCP writes held to expectedVersion', () => {
     expect(
       (await call('entries_restore_version', { id, version: 1, expectedVersion: 3 })).isError,
     ).toBeFalsy();
+  });
+});
+
+describe('environment discovery and agent run history', () => {
+  it('lists the created environment and the recorded run with its token totals', async () => {
+    const deps = makeDeps();
+    await seed(deps);
+    const client = await connect(deps, adminPrincipal);
+    const call = (name: string, args: Record<string, unknown>) =>
+      client.callTool({ name, arguments: { space: SPACE, ...args } });
+    await call('environment_create', { id: 'staging' });
+    const environments = payload(await call('environments_list', {}));
+    expect(environments).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ id: 'staging' })]),
+    });
+    await recordAgentRun(deps.ctx, scope, {
+      workflow: 'enrich',
+      entryId: 'post',
+      decisions: ['tagged'],
+      status: 'completed',
+      usage: { inputTokens: 5, outputTokens: 2 },
+    });
+    expect(payload(await call('agent_runs_list', { workflow: 'enrich' }))).toMatchObject({
+      items: [{ decisions: ['tagged'] }],
+    });
+    expect(payload(await call('agent_runs_usage', { workflow: 'enrich' }))).toEqual({
+      runs: 1,
+      inputTokens: 5,
+      outputTokens: 2,
+    });
+    const narrow = await connect(deps, {
+      spaceId: SPACE,
+      kind: 'cda',
+      scopes: [SCOPES.deliveryRead],
+    });
+    expect(
+      (await narrow.callTool({ name: 'agent_runs_usage', arguments: { space: SPACE } })).isError,
+    ).toBe(true);
   });
 });
 

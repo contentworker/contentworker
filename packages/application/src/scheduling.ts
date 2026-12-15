@@ -2,6 +2,7 @@ import {
   authorizeContent,
   cancelAction,
   completeAction,
+  DomainError,
   failAction,
   InvalidStateError,
   NotFoundError,
@@ -12,10 +13,11 @@ import {
   type Scope,
   SYSTEM_ACTOR,
 } from '@contentworker/domain';
+import { type ContentStoreTx, TransactionConflictError } from '@contentworker/ports';
 import { type AppContext, withActor } from './context';
 import { assertReleaseUngated, loadPublishGuard } from './publish-gate';
-import { publishEntry, unpublishEntry } from './publishing';
-import { authorizeReleaseMembers, publishRelease } from './releases';
+import { publishEntryTx, unpublishEntryTx } from './publishing';
+import { authorizeReleaseMembers, publishReleaseTx } from './releases';
 
 export interface ScheduleActionInput {
   readonly action: ScheduledActionType;
@@ -26,7 +28,7 @@ export interface ScheduleActionInput {
 }
 
 /**
- * Schedules a publish/unpublish of an entry or release for a future instant.
+ * Schedules an entry publish/unpublish or a release publish for a future instant.
  *
  * A publish of something a gated workflow covers is refused now (`PublishGatedError`), and again
  * when it fires, since gating can be turned on in between: a scheduled publish never runs from a
@@ -55,15 +57,15 @@ export async function scheduleAction(
       guard.assert(input.entityId, found.entry.contentTypeApiId);
     }
   } else {
+    if (input.action === 'unpublish')
+      throw new InvalidStateError('Unpublishing a release is not supported');
     if (!(await ctx.store.releases.get(scope, input.entityId))) {
       throw new NotFoundError('Release', input.entityId);
     }
-    if (input.action === 'publish') {
-      const guard = await loadPublishGuard(ctx.store.workflowGraphs, scope);
-      const items = await ctx.store.releases.listItems(scope, input.entityId);
-      await authorizeReleaseMembers(ctx.store, scope, items, opts.principal);
-      await assertReleaseUngated(ctx.store, scope, input.entityId, items, guard);
-    }
+    const guard = await loadPublishGuard(ctx.store.workflowGraphs, scope);
+    const items = await ctx.store.releases.listItems(scope, input.entityId);
+    await authorizeReleaseMembers(ctx.store, scope, items, opts.principal);
+    await assertReleaseUngated(ctx.store, scope, input.entityId, items, guard);
   }
 
   const action: ScheduledAction = {
@@ -96,20 +98,31 @@ export async function cancelScheduledAction(
   const action = await ctx.store.scheduledActions.get(scope, id);
   if (!action) throw new NotFoundError('ScheduledAction', id);
   const canceled = cancelAction(action);
-  await ctx.store.scheduledActions.save(scope, canceled);
+  try {
+    await ctx.store.scheduledActions.finishPending(scope, canceled);
+  } catch (err) {
+    if (err instanceof TransactionConflictError)
+      throw new InvalidStateError('Action is no longer pending');
+    throw err;
+  }
   return canceled;
 }
 
 /** Executes one action's effect through the normal use-cases. */
-async function execute(ctx: AppContext, scope: Scope, action: ScheduledAction): Promise<void> {
+async function execute(
+  ctx: AppContext,
+  tx: ContentStoreTx,
+  scope: Scope,
+  action: ScheduledAction,
+): Promise<void> {
   if (action.entityType === 'Entry') {
-    if (action.action === 'publish') await publishEntry(ctx, scope, action.entityId);
-    else await unpublishEntry(ctx, scope, action.entityId);
+    if (action.action === 'publish') await publishEntryTx(ctx, tx, scope, action.entityId);
+    else await unpublishEntryTx(ctx, tx, scope, action.entityId);
     return;
   }
   // Release
   if (action.action === 'publish') {
-    await publishRelease(ctx, scope, action.entityId);
+    await publishReleaseTx(ctx, tx, scope, action.entityId);
     return;
   }
   throw new InvalidStateError('Unpublishing a release is not supported');
@@ -135,18 +148,32 @@ export async function runDueScheduledActions(
   const due = await ctx.store.scheduledActions.findDue(now, opts.limit);
   let executed = 0;
   let failed = 0;
+  const interruptions: unknown[] = [];
   // Nobody is at the keyboard when a schedule fires: the publish is written as the system.
   const acting = withActor(ctx, SYSTEM_ACTOR);
   for (const { scope, action } of due) {
     try {
-      await execute(acting, scope, action);
-      await ctx.store.scheduledActions.save(scope, completeAction(action, now));
+      // Claim and apply the effect in one batch. An interrupted batch leaves the action due.
+      await ctx.store.withTransaction(async (tx) => {
+        await tx.scheduledActions.finishPending(scope, completeAction(action, now));
+        await execute(acting, tx, scope, action);
+      });
       executed += 1;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      await ctx.store.scheduledActions.save(scope, failAction(action, now, message));
-      failed += 1;
+      if (err instanceof TransactionConflictError) continue;
+      if (!(err instanceof DomainError)) {
+        interruptions.push(err);
+        continue;
+      }
+      try {
+        await ctx.store.scheduledActions.finishPending(scope, failAction(action, now, err.message));
+        failed += 1;
+      } catch (race) {
+        if (!(race instanceof TransactionConflictError)) interruptions.push(race);
+      }
     }
   }
+  // Surface infrastructure failures to cron after giving independent actions their turn.
+  if (interruptions.length) throw interruptions[0];
   return { executed, failed };
 }

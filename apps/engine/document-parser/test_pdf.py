@@ -1,4 +1,3 @@
-from importlib.util import find_spec
 from pathlib import Path
 import tempfile
 import unittest
@@ -39,7 +38,6 @@ def sparse_pdf(file):
     return file.tell()
 
 
-@unittest.skipUnless(find_spec("pikepdf"), "run inside the document parser image")
 class PdfRangeTests(unittest.TestCase):
     def test_renders_second_page_from_64_bit_cross_reference(self):
         with tempfile.TemporaryDirectory() as folder:

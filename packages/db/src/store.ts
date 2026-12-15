@@ -5781,22 +5781,24 @@ function makeScheduledActionRepo(x: Exec): ScheduledActionRepo {
         .orderBy(asc(schema.scheduledActions.scheduledFor));
       return rows.map(toScheduled);
     },
-    async save(scope, action) {
-      await x.write(
-        db
-          .update(schema.scheduledActions)
-          .set({
-            status: action.status,
-            executedAt: action.executedAt ? new Date(action.executedAt) : null,
-            error: action.error ?? null,
-          })
-          .where(
-            and(
-              scopeFilter(schema.scheduledActions, scope),
-              eq(schema.scheduledActions.id, action.id),
-            ),
-          ),
-      );
+    async finishPending(scope, action) {
+      const table = schema.scheduledActions;
+      const update = db
+        .update(table)
+        .set({
+          status: action.status,
+          executedAt: action.executedAt ? new Date(action.executedAt) : null,
+          error: action.error ?? null,
+        })
+        .where(
+          and(scopeFilter(table, scope), eq(table.id, action.id), eq(table.status, 'pending')),
+        );
+      if (x.inUnit) {
+        await x.write(update);
+        x.expectChanged(1);
+      } else if ((await update.returning({ id: table.id })).length === 0) {
+        throw new TransactionConflictError();
+      }
     },
     async findDue(now, limit = 100): Promise<ScopedScheduledAction[]> {
       const rows = await db
@@ -8204,6 +8206,7 @@ function makeTx(x: Exec, scanLimit: number, versionBodies?: BlobStore): ContentS
     assetUploads: makeAssetUploadRepo(x),
     assetRenditions: makeAssetRenditionRepo(x),
     references: makeReferenceRepo(x),
+    scheduledActions: makeScheduledActionRepo(x),
     releases: makeReleaseRepo(x),
     promotions: makePromotionRepo(x),
     taxonomy: makeTaxonomyRepo(x),

@@ -173,42 +173,50 @@ export async function publishRelease(
   id: string,
   opts: { readonly grant?: PublishGrant; readonly principal?: Principal } = {},
 ): Promise<ReleaseWithItems> {
-  return ctx.store.withTransaction(async (tx) => {
-    const release = await tx.releases.get(scope, id);
-    if (!release) throw new NotFoundError('Release', id);
-    const items = await tx.releases.listItems(scope, id);
-    if (items.length === 0) throw new InvalidStateError('Cannot publish an empty release');
-    const types = await authorizeReleaseMembers(tx, scope, items, opts.principal);
+  return ctx.store.withTransaction((tx) => publishReleaseTx(ctx, tx, scope, id, opts));
+}
 
-    const guard = await loadPublishGuard(tx.workflowGraphs, scope, opts.grant);
-    await assertReleaseUngated(tx, scope, id, items, guard);
+export async function publishReleaseTx(
+  ctx: AppContext,
+  tx: ContentStoreTx,
+  scope: Scope,
+  id: string,
+  opts: { readonly grant?: PublishGrant; readonly principal?: Principal } = {},
+): Promise<ReleaseWithItems> {
+  const release = await tx.releases.get(scope, id);
+  if (!release) throw new NotFoundError('Release', id);
+  const items = await tx.releases.listItems(scope, id);
+  if (items.length === 0) throw new InvalidStateError('Cannot publish an empty release');
+  const types = await authorizeReleaseMembers(tx, scope, items, opts.principal);
 
-    const shipped = publishReleaseState(release, ctx.clock.now().toISOString());
+  const guard = await loadPublishGuard(tx.workflowGraphs, scope, opts.grant);
+  await assertReleaseUngated(tx, scope, id, items, guard);
 
-    const entryIds: string[] = [];
-    for (const item of items) {
-      if (item.action === 'publish') {
-        const type = types.get(item.entityId);
-        const unreadable = opts.principal && type ? deniedFieldsFor(opts.principal, type) : [];
-        await hidingUnreadable(unreadable, () =>
-          publishEntryTx(ctx, tx, scope, item.entityId, {}, guard),
-        );
-      } else {
-        await unpublishEntryTx(ctx, tx, scope, item.entityId);
-      }
-      entryIds.push(item.entityId);
+  const shipped = publishReleaseState(release, ctx.clock.now().toISOString());
+
+  const entryIds: string[] = [];
+  for (const item of items) {
+    if (item.action === 'publish') {
+      const type = types.get(item.entityId);
+      const unreadable = opts.principal && type ? deniedFieldsFor(opts.principal, type) : [];
+      await hidingUnreadable(unreadable, () =>
+        publishEntryTx(ctx, tx, scope, item.entityId, {}, guard),
+      );
+    } else {
+      await unpublishEntryTx(ctx, tx, scope, item.entityId);
     }
+    entryIds.push(item.entityId);
+  }
 
-    await tx.releases.save(scope, shipped);
-    await tx.outbox.append({
-      id: ctx.ids.newId(),
-      type: 'release.published',
-      scope,
-      occurredAt: ctx.clock.now().toISOString(),
-      releaseId: shipped.id,
-      entryIds,
-    });
-
-    return { release: shipped, items };
+  await tx.releases.save(scope, shipped);
+  await tx.outbox.append({
+    id: ctx.ids.newId(),
+    type: 'release.published',
+    scope,
+    occurredAt: ctx.clock.now().toISOString(),
+    releaseId: shipped.id,
+    entryIds,
   });
+
+  return { release: shipped, items };
 }

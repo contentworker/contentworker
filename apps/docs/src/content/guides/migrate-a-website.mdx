@@ -66,7 +66,7 @@ Each step needs `migration:run`, and the steps that write content need what that
 | Rule                | Behavior                                                                                                                                           |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Same origin         | Every request stays on the origin of the source URL. Links to other hosts are counted and never followed.                                          |
-| `robots.txt`        | Read as the user agent token `ContentWorker`. Pages it disallows are left out and counted. A crawl delay it asks for is honoured, up to 10 seconds. |
+| `robots.txt`        | Read as the user agent token `ContentWorker`. Pages it disallows are left out and counted. Concurrent migrations share its crawl delay. A delay above 10 seconds stops the crawl. |
 | Unreadable `robots.txt` | A server error or no answer means nothing is fetched or written: an inventory answers `503`, a fetch answers with `unavailable`. A `4xx` answer means no rules.                |
 | Public addresses    | A source URL on a loopback, link-local or private address is refused when the run is created (`422`, naming `source.url`).                         |
 | Page URLs           | The query string and fragment are dropped, so `/shop?page=2#top` is the page `/shop`.                                                              |

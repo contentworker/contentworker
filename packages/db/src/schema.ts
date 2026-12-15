@@ -1978,3 +1978,10 @@ export const guard = sqliteTable(
   },
   (t) => [check('guard_ok', sql`${t.ok} = 1`)],
 );
+
+export const migrationOriginPacing = sqliteTable('migration_origin_pacing', {
+  origin: text('origin').primaryKey(),
+  nextAt: integer('next_at').notNull(),
+  delayMs: integer('delay_ms').notNull(),
+  leaseId: text('lease_id'),
+});

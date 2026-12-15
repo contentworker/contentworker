@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import type { ImportScriptResult, ImportScriptRun } from '@contentworker/ports';
-import { build } from 'esbuild';
-import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startLoaderHost } from '../fixtures/loader-host';
 
 /**
  * The sandbox against a real workerd and a real Worker Loader binding (Miniflare): the isolation
@@ -21,26 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 let mf: Miniflare;
 
 beforeAll(async () => {
-  const bundle = await build({
-    entryPoints: [join(import.meta.dirname, 'fixtures', 'host.ts')],
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    target: 'es2023',
-    write: false,
-    external: ['cloudflare:*'],
-  });
-  mf = new Miniflare(
-    convertV4MiniflareOptions({
-      modules: true,
-      script: bundle.outputFiles[0]?.text ?? '',
-      // Production's date (apps/api/wrangler.jsonc).
-      compatibilityDate: '2026-10-01',
-      compatibilityFlags: ['nodejs_compat'],
-      workerLoaders: { LOADER: {} },
-    }),
-  );
-  await mf.ready;
+  mf = await startLoaderHost(join(import.meta.dirname, 'fixtures', 'host.ts'));
 }, 60_000);
 
 afterAll(async () => {

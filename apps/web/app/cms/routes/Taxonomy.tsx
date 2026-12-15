@@ -23,6 +23,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@contentworker/ui/tabs
 import { Hash, Pencil, Tag as TagIcon, Tags, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ConfirmDialog } from '~/cms/components/ConfirmDialog';
+import { ListReadError } from '~/cms/components/ListReadError';
+import { ListLoading } from '~/cms/components/loading';
 import { EmptyState, PageHeader } from '~/cms/components/page';
 import { type EditableTerm, type TermChanges, TermEditor } from '~/cms/components/TermEditor';
 import { useClient } from '../lib/client-context';
@@ -128,17 +130,22 @@ function ConceptsTab() {
   const [editing, setEditing] = useState<string | null>(null);
   const { locales, defaultLocale } = useLocales();
 
-  const schemes = useScopedQuery(['schemes'], () => client.listSchemes()).data ?? [];
+  const schemesQuery = useScopedQuery(['schemes'], () => client.listSchemes());
+  const schemes = schemesQuery.data ?? [];
   // Default to the first scheme until the user picks one explicitly. The pick
   // must exist in the current list — after a delete or an environment switch a
   // stale pick would otherwise drive a concepts fetch for a missing scheme.
   const schemeId = schemes.some((s) => s.id === pickedSchemeId)
     ? pickedSchemeId
     : (schemes[0]?.id ?? '');
-  const concepts =
-    useScopedQuery(['concepts', schemeId], () => client.listConcepts(schemeId), {
+  const conceptsQuery = useScopedQuery(
+    ['concepts', schemeId],
+    () => client.listConcepts(schemeId),
+    {
       enabled: !!schemeId,
-    }).data ?? [];
+    },
+  );
+  const concepts = conceptsQuery.data ?? [];
 
   const addScheme = () =>
     run(async () => {
@@ -194,6 +201,11 @@ function ConceptsTab() {
     await invalidate(['concepts', schemeId]);
   };
 
+  if (schemesQuery.isError)
+    return (
+      <ListReadError resource="schemes" error={schemesQuery.error} retry={schemesQuery.refetch} />
+    );
+  if (schemesQuery.isPending) return <ListLoading>Loading schemes…</ListLoading>;
   const tree = asTree(concepts);
 
   return (
@@ -273,6 +285,14 @@ function ConceptsTab() {
         <CardContent className="space-y-4">
           {!schemeId ? (
             <p className="text-muted-foreground text-sm">Select or create a scheme.</p>
+          ) : conceptsQuery.isError ? (
+            <ListReadError
+              resource="concepts"
+              error={conceptsQuery.error}
+              retry={conceptsQuery.refetch}
+            />
+          ) : conceptsQuery.isPending ? (
+            <ListLoading>Loading concepts…</ListLoading>
           ) : (
             <>
               <div className="flex flex-wrap items-end gap-2">
@@ -391,7 +411,8 @@ function TagsTab() {
   const [editing, setEditing] = useState<string | null>(null);
   const { locales, defaultLocale } = useLocales();
 
-  const tags = useScopedQuery(['tags'], () => client.listTags()).data ?? [];
+  const tagsQuery = useScopedQuery(['tags'], () => client.listTags());
+  const tags = tagsQuery.data ?? [];
   // The API returns every tag, so the filter is safe to run here.
   const needle = query.trim().toLowerCase();
   const shown = [...tags]
@@ -430,6 +451,9 @@ function TagsTab() {
     await invalidate(['tags']);
   };
 
+  if (tagsQuery.isError)
+    return <ListReadError resource="tags" error={tagsQuery.error} retry={tagsQuery.refetch} />;
+  if (tagsQuery.isPending) return <ListLoading>Loading tags…</ListLoading>;
   const open = tags.find((t) => t.id === editing);
 
   return (

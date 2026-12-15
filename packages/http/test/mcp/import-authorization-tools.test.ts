@@ -11,7 +11,6 @@ import {
   listPreviewEntries,
   publishContentType,
   SYSTEM_CALLER,
-  startImportJob,
 } from '@contentworker/application';
 import {
   type ContentTypeGrant,
@@ -19,7 +18,6 @@ import {
   rolePresetDefinition,
   SCOPES,
 } from '@contentworker/domain';
-import type { ImportSource } from '@contentworker/ports';
 import {
   FakeBlobStore,
   FixedClock,
@@ -115,7 +113,7 @@ describe('importing as a role over MCP', () => {
     { contentTypeApiId: 'post', actions: ['read', 'write'], deniedFields: ['internalNotes'] },
   ]);
 
-  it.each(['import_analyze', 'import_execute'])(
+  it.each(['import_analyze', 'import_execute', 'import_start_job'])(
     'refuses a type the role cannot write at %s',
     async (tool) => {
       const result = await call(postOnly, tool, importArgs('page'));
@@ -296,18 +294,9 @@ describe('merge, compare and job tools as a role', () => {
   });
 
   it('holds job reports and cancelling to the type the import wrote', async () => {
-    const started = await startImportJob(
-      deps.ctx,
-      deps.blob as FakeBlobStore,
-      admin,
-      scope,
-      deps.importSources?.csv as ImportSource,
-      {
-        payload: CSV,
-        mapping: { contentTypeApiId: 'post', fields: { title: 'title' } },
-        sourceOptions: { identityField: 'id' },
-      },
-    );
+    const run = await call(admin, 'import_start_job', importArgs('post'));
+    expect(run.isError).toBe(false);
+    const started = JSON.parse(run.text) as { job: { id: string } };
     const writer = (contentTypeApiId: string) => ({
       ...role([{ contentTypeApiId, actions: ['read', 'write'] as const }]),
       scopes: [SCOPES.contentPublish],

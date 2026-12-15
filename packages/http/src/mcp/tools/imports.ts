@@ -1,4 +1,4 @@
-import { analyzeImport, executeImport } from '@contentworker/application';
+import { analyzeImport, executeImport, startImportJob } from '@contentworker/application';
 import { SCOPES } from '@contentworker/domain';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -87,6 +87,29 @@ export function registerImportTools(server: McpServer, t: ToolContext): void {
           },
         ),
       );
+    },
+  );
+  server.registerTool(
+    'import_start_job',
+    {
+      description: 'Start a resumable import and return its bulk job ID.',
+      inputSchema: toolSchema('import_start_job', () => z.object(importArgs)),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentWrite, scope);
+      if (!deps.blob) throw new Error('Import job storage is not configured');
+      const started = await startImportJob(
+        ctx,
+        deps.blob,
+        principal,
+        scope,
+        importSource(args.source),
+        toImport(args),
+        args.conflicts ? { conflicts: args.conflicts } : {},
+      );
+      t.auditTarget.set(args, started.job.id);
+      return ok(started);
     },
   );
 }

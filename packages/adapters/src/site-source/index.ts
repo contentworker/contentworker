@@ -1,5 +1,6 @@
 import {
   ALLOW_ALL_ROBOTS,
+  MAX_CRAWL_DELAY_SECONDS,
   MIGRATION_CRAWLER_TOKEN,
   type MigrationSource,
   normalizePageUrl,
@@ -13,6 +14,7 @@ import {
   sourceTakesPath,
 } from '@contentworker/domain';
 import type {
+  CrawlPacer,
   DiscoveredPage,
   FetchedPage,
   RemoteFetcher,
@@ -36,6 +38,7 @@ import type {
 export interface SiteSourceOptions {
   /** Requests in flight at once, when the site asks no crawl delay. Default 4. */
   readonly concurrency?: number;
+  readonly pacer?: CrawlPacer;
   readonly userAgent?: string;
   /** Waits between paced requests; a test passes one that returns at once. */
   readonly wait?: (ms: number) => Promise<void>;
@@ -81,9 +84,45 @@ export function createSiteSource(fetcher: RemoteFetcher, opts: SiteSourceOptions
    * Runs one request to `origin`. Unpaced, it just records its start; paced, it joins the
    * origin's queue and starts no sooner than the delay after the request before it.
    */
-  const paced = <T>(origin: string, request: () => Promise<T>): Promise<T> => {
+  const paced = async <T>(
+    origin: string,
+    request: () => Promise<T>,
+    probeId?: string,
+  ): Promise<T> => {
     const p = pace.get(origin) ?? { delayMs: 0, queue: Promise.resolve() };
     pace.set(origin, p);
+    if (opts.pacer) {
+      const id = probeId ?? crypto.randomUUID();
+      const leaseMarginMs = 5000;
+      for (;;) {
+        const before = now();
+        const slot = await opts.pacer.acquire(origin, before, {
+          id,
+          timeoutMs: timeoutMs + leaseMarginMs,
+          robots: probeId !== undefined,
+          delayMs: p.delayMs,
+        });
+        if ('waitMs' in slot) {
+          if (slot.waitMs > MAX_CRAWL_DELAY_SECONDS * 1000)
+            throw new Error('Crawl delay exceeds the supported wait. Try again later.');
+          await wait(slot.waitMs);
+          continue;
+        }
+        if (!slot.leased) return request();
+        // A slow reservation must still leave the full outbound fetch timeout.
+        if (now() - before >= leaseMarginMs) {
+          await opts.pacer.finish(origin, id, now());
+          throw new Error('Timed out reserving the crawl request. Try again later.');
+        }
+        // A robots probe releases after parsing so the next caller sees the new policy.
+        if (probeId) return request();
+        try {
+          return await request();
+        } finally {
+          await opts.pacer.finish(origin, id, now());
+        }
+      }
+    }
     if (p.delayMs <= 0) {
       p.last = now();
       return request();
@@ -91,6 +130,8 @@ export function createSiteSource(fetcher: RemoteFetcher, opts: SiteSourceOptions
     const run = async () => {
       if (p.last !== undefined) {
         const gap = p.last + p.delayMs - now();
+        if (gap > MAX_CRAWL_DELAY_SECONDS * 1000)
+          throw new Error('Crawl delay exceeds the supported wait. Try again later.');
         if (gap > 0) await wait(gap);
       }
       p.last = now();
@@ -111,10 +152,13 @@ export function createSiteSource(fetcher: RemoteFetcher, opts: SiteSourceOptions
   };
   const readRobots = async (origin: string): Promise<RobotsState> => {
     const url = `${origin}/robots.txt`;
+    const probeId = crypto.randomUUID();
     let state: RobotsState;
     try {
-      const res = await paced(origin, () =>
-        fetcher.get(url, { maxBytes: ROBOTS_MAX_BYTES, timeoutMs, userAgent }),
+      const res = await paced(
+        origin,
+        () => fetcher.get(url, { maxBytes: ROBOTS_MAX_BYTES, timeoutMs, userAgent }),
+        probeId,
       );
       if (res.status >= 200 && res.status < 300) state = { robots: parseRobotsTxt(res.body) };
       else if (res.status >= 300 && res.status < 400) {
@@ -127,11 +171,17 @@ export function createSiteSource(fetcher: RemoteFetcher, opts: SiteSourceOptions
     } catch (err) {
       state = unavailable(`${url} could not be read (${messageOf(err)})`);
     }
+    const policyRead = !state.unavailable;
+    const delaySeconds = robotsCrawlDelay(state.robots);
+    const delayMs = Math.min(Number.MAX_SAFE_INTEGER - now(), Math.ceil(delaySeconds * 1000));
+    await opts.pacer?.finish(origin, probeId, now(), policyRead ? delayMs : undefined);
+    if (delaySeconds > MAX_CRAWL_DELAY_SECONDS) {
+      state = unavailable(`${url} requests a crawl delay above ${MAX_CRAWL_DELAY_SECONDS} seconds`);
+    }
     // Not kept when unavailable: the next call asks again.
     if (state.unavailable) robotsByOrigin.delete(origin);
-    const delayMs = robotsCrawlDelay(state.robots) * 1000;
     const p = pace.get(origin);
-    if (p) p.delayMs = delayMs;
+    if (p && policyRead) p.delayMs = delayMs;
     return state;
   };
 

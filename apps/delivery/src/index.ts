@@ -23,7 +23,6 @@ import { deliveryApp, deliveryRoutes } from '@contentworker/http/api/routes/deli
 import { liveRoutes } from '@contentworker/http/routes/live';
 import { recordDeadLetters } from '@contentworker/platform/dead-letters';
 import { type EdgeEnv, queueName, withJurisdiction } from '@contentworker/platform/env';
-import { newId } from '@contentworker/platform/ids';
 import type { PurgeMessage } from '@contentworker/platform/messages';
 import { makeMetrics } from '@contentworker/platform/metrics';
 import { drain } from '@contentworker/platform/purge';
@@ -32,8 +31,9 @@ import { clientCacheControl } from './client-cache';
 import { type Delivery, matches, PRINCIPAL_HEADER } from './delivery';
 import { canonicalUrl, visibilityProfile } from './profile';
 import {
+  announceRefreshes,
   type Fetcher,
-  refreshedNotices,
+  WARM_BUDGET_MS,
   WARM_HEADER,
   warm,
   warmingEnabled,
@@ -174,13 +174,16 @@ export default {
       return;
     }
     const exports = (ctx as unknown as { exports: Exports }).exports;
+    const pending: Message<PurgeMessage>[] = [];
     const drained = await drain(batch as MessageBatch<PurgeMessage>, {
+      settled: (msg) => pending.push(msg),
       purge: (tags) => exports.Delivery.purge(tags),
       invalidate: (tags) => exports.Delivery.invalidate(tags),
     });
     // Request the hottest URLs of what was just invalidated again, so readers find them fresh.
     // Not what was purged: that is what must stop being served, and a read replica that hasn't
-    // caught up yet could render it straight back into the cache. Best effort, after the acks.
+    // caught up yet could render it straight back into the cache. Warming is best effort.
+    const warmed = new Set<string>();
     const settled = warmTargets(drained);
     // Not while the queue is backed up either: a revocation behind this batch must not wait on it.
     if (settled.length > 0 && drained.retried === 0 && warmingEnabled(env)) {
@@ -190,18 +193,19 @@ export default {
             headers: { [PRINCIPAL_HEADER]: JSON.stringify(principal), [WARM_HEADER]: '1' },
           }),
         );
-      const outcome = await warm(withJurisdiction(env), settled, fetcher, makeMetrics(env.METRICS));
-      console.log(JSON.stringify({ msg: 'cache warmed', tags: settled.length, ...outcome }));
+      const deadline = Date.now() + WARM_BUDGET_MS;
+      for (const tag of settled) {
+        if (Date.now() >= deadline) break;
+        const outcome = await warm(
+          withJurisdiction(env),
+          [tag],
+          fetcher,
+          makeMetrics(env.METRICS),
+          deadline - Date.now(),
+        );
+        if (outcome.requested > 0 && !outcome.failed && !outcome.skipped) warmed.add(tag);
+      }
     }
-    // Now the edge is settled, say so: sites with their own cache revalidate on this, not on the
-    // publish, which can reach them before the edge is fresh. Straight to the events queue (this
-    // Worker writes no database); the engine fans it out to webhooks like any event.
-    const notices = refreshedNotices(drained);
-    if (notices.length > 0 && env.EVENTS_QUEUE) {
-      const occurredAt = new Date().toISOString();
-      await env.EVENTS_QUEUE.sendBatch(
-        notices.map((n) => ({ body: { ...n, id: newId(), occurredAt } })),
-      ).catch((err: unknown) => console.error('delivery.refreshed enqueue failed', String(err)));
-    }
+    await announceRefreshes(pending, drained, warmed, env.EVENTS_QUEUE);
   },
 } satisfies ExportedHandler<EdgeEnv>;

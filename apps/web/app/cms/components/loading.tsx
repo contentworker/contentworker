@@ -19,6 +19,15 @@ export function LoadingStatus({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function ListLoading({ children }: { children: React.ReactNode }) {
+  return (
+    <div aria-busy="true" className="space-y-3 py-4">
+      <LoadingStatus>{children}</LoadingStatus>
+      <SkeletonText lines={3} />
+    </div>
+  );
+}
+
 /**
  * Rows already on screen while a new query runs: they stay put and readable, the region is
  * `aria-busy`, and only if the answer is slow do they settle back and a link-blue rule sweeps its

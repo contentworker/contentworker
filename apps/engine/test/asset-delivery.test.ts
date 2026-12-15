@@ -1,3 +1,4 @@
+import { createExecutionContext, createMessageBatch, getQueueResult } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { assetGateKey, createKvAssetGate } from '@contentworker/adapters/asset-gate-kv';
 import {
@@ -32,7 +33,8 @@ import {
   type PurgeMessage,
 } from '@contentworker/platform/messages';
 import { FakeBlobStore, FakeVideoHost, RecordingWebhookSender } from '@contentworker/test-kit';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import worker from '../src/index';
 import {
   MEDIA_TAGS_PER_MESSAGE,
   newPurgePlan,
@@ -237,20 +239,22 @@ describe('asset events in the engine', () => {
     expect(media.map((m) => m.delaySeconds)).toEqual([undefined, REVOCATION_REPURGE_SECONDS]);
   });
 
-  it('send nothing to a queue that isn’t bound, and survive a failed send', async () => {
+  it('send nothing to a queue that isn’t bound, and reject once every failed send is reported', async () => {
     const plan = newPurgePlan();
     plan.delivery.add('cw:s:e');
     plan.revoked.add('cwa:s:e:a');
     await sendPurges({}, plan, () => {});
     const failures: string[] = [];
-    await sendPurges(
-      {
-        PURGE_QUEUE: { send: async () => Promise.reject(new Error('down')) } as never,
-        MEDIA_PURGE_QUEUE: { send: async () => Promise.reject(new Error('down')) } as never,
-      },
-      plan,
-      (what) => failures.push(what),
-    );
+    await expect(
+      sendPurges(
+        {
+          PURGE_QUEUE: { send: async () => Promise.reject(new Error('down')) } as never,
+          MEDIA_PURGE_QUEUE: { send: async () => Promise.reject(new Error('down')) } as never,
+        },
+        plan,
+        (what) => failures.push(what),
+      ),
+    ).rejects.toThrow('Purge enqueue failed');
     expect(failures.sort()).toEqual(['delivery purge', 'media purge', 'media re-purge']);
   });
 
@@ -425,4 +429,49 @@ describe('collections and share links in the engine', () => {
     expect(now[0]?.body.tags[0]).toBe('cwa:s:e:gone');
     expect(sent.filter((m) => m.delaySeconds).map((m) => m.body.tags)).toEqual([['cwa:s:e:gone']]);
   });
+});
+
+it('retries both failed media sends without dispatching the unpublish again', async () => {
+  const { scope } = await space();
+  const id = 'media-handoff';
+  const event = {
+    id,
+    occurredAt: new Date().toISOString(),
+    type: 'asset.unpublished',
+    scope,
+    assetId: 'file',
+  };
+  const media = vi.fn().mockRejectedValue(new Error('queue unavailable'));
+  const handle = async (attempts: number) => {
+    const batch = createMessageBatch('contentworker-events', [
+      { id, timestamp: new Date(), attempts, body: event },
+    ]);
+    const ctx = createExecutionContext();
+    await worker.queue(
+      batch,
+      {
+        REQUIRE_SECURE_SECRETS: 'false',
+        ALLOW_FAKE_ADAPTERS: 'embeddings,vectors,ai,decisions',
+        DB: env.DB,
+        KV_CACHE: env.KV_CACHE,
+        MEDIA_BUCKET: env.MEDIA_BUCKET,
+        MEDIA_PURGE_QUEUE: { send: media },
+      } as never,
+      ctx,
+    );
+    return getQueueResult(batch, ctx);
+  };
+  const first = await handle(1);
+  expect(first.explicitAcks).toEqual([]);
+  expect(first.retryMessages.map((m) => m.msgId)).toEqual([id]);
+  expect(media).toHaveBeenCalledTimes(2);
+  const gateKey = assetGateKey(scope, event.assetId);
+  await env.KV_CACHE.put(gateKey, 'set between attempts');
+  media.mockResolvedValue(undefined);
+  expect((await handle(2)).explicitAcks).toEqual([id]);
+  expect(media).toHaveBeenCalledTimes(4);
+  expect(await env.KV_CACHE.get(gateKey)).toBe('set between attempts');
+  expect(
+    await env.MEDIA_BUCKET.head('dlq/purge-retries/contentworker-events/media-handoff'),
+  ).toBeNull();
 });

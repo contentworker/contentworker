@@ -27,7 +27,7 @@ import { Hono } from 'hono';
 /**
  * The D1 Sessions API bookmark, in both directions: a client echoes the value of its last
  * response so its next read is at least that fresh even when served by a read replica
- * (read-your-writes), and every response carries the bookmark after its own queries.
+ * (read-your-writes), and buffered database responses carry the bookmark after their queries.
  */
 const BOOKMARK_HEADER = 'x-cw-bookmark';
 /** D1 Sessions bookmarks are hex groups joined by dashes (e.g. `00000000-00000033-…`). */
@@ -88,6 +88,7 @@ function buildApp(wired: EdgeWired, env: EdgeEnv): Hono {
   const mcpToken = env.MCP_TOKEN ?? (wired.persistent ? undefined : 'dev-mcp-token');
   if (mountManagement && mcpToken) {
     const mcpDeps: McpDeps = {
+      bookmark: wired.bookmark,
       ctx: wired.ctx,
       ai: wired.ai,
       rag: wired.rag,
@@ -205,7 +206,11 @@ export default {
       }
       const app = buildApp(wired, env);
       let res = await app.fetch(req, env, exec);
-      const after = wired.bookmark();
+      const streamedTool =
+        MUTATING.has(req.method) &&
+        new URL(req.url).pathname === '/mcp' &&
+        res.headers.get('content-type')?.startsWith('text/event-stream');
+      const after = streamedTool ? undefined : wired.bookmark();
       if (after) {
         res = new Response(res.body, res);
         res.headers.set(BOOKMARK_HEADER, after);

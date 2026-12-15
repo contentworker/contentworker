@@ -46,8 +46,12 @@ const admin: Principal = { spaceId: '*', kind: 'admin', scopes: Object.values(SC
 const reader: Principal = { spaceId: 'space-1', kind: 'cda', scopes: [SCOPES.deliveryRead] };
 
 /** A client whose HTTP requests go straight to the shared handler, authenticated as `principal`. */
-async function connect(principal: Principal, mode: VersionNegotiationMode): Promise<Client> {
-  const handler = createHandler(makeDeps());
+async function connect(
+  principal: Principal,
+  mode: VersionNegotiationMode,
+  deps = makeDeps(),
+): Promise<Client> {
+  const handler = createHandler(deps);
   const transport = new StreamableHTTPClientTransport(new URL('http://mcp.test/mcp'), {
     fetch: (url, init) =>
       handler.fetch(new Request(url, init), { authInfo: authInfoFor(principal, 'token') }),
@@ -64,6 +68,23 @@ describe.each(['legacy', 'auto'] as const)('MCP over HTTP (%s negotiation)', (mo
     expect(tools.map((t) => t.name)).toContain('docs_list');
     const result = await client.callTool({ name: 'docs_list', arguments: {} });
     expect(result.isError).toBeFalsy();
+  });
+
+  it('returns the bookmark observed after a mutating tool commits', async () => {
+    const deps = makeDeps();
+    let bookmark = 'before';
+    const create = deps.ctx.store.spaces.create.bind(deps.ctx.store.spaces);
+    deps.ctx.store.spaces.create = async (...args) => {
+      await create(...args);
+      bookmark = 'after';
+    };
+    const client = await connect(admin, mode, { ...deps, bookmark: () => bookmark });
+    const result = await client.callTool({
+      name: 'space_create',
+      arguments: { spaceId: 'launch', name: 'Launch', defaultLocale: 'en' },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result._meta).toMatchObject({ 'contentworker/bookmark': 'after' });
   });
 
   it('publishes the skills catalog, and every file verifies', async () => {

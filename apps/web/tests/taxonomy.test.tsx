@@ -119,6 +119,25 @@ describe('taxonomy screen', () => {
     expect(names()).toEqual(['Food', 'Travel']);
   });
 
+  it('shows a pending read and a failed read before offering retry', async () => {
+    let fail!: (reason: Error) => void;
+    client.listTags.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    renderTaxonomy();
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Tags' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Tags' }));
+    expect(await screen.findByText('Loading tags…')).toBeTruthy();
+    expect(screen.queryByText('No tags yet')).toBeNull();
+    fail(new Error('offline'));
+    expect(await screen.findByText('Couldn’t load tags')).toBeTruthy();
+    expect(screen.queryByText('No tags yet')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('list', { name: 'Tags' })).toBeTruthy();
+  });
+
   it('offers no filter before there are any tags', async () => {
     client.listTags.mockResolvedValueOnce([]);
     renderTaxonomy();

@@ -109,7 +109,7 @@ Every event has an `id` (stable, so you can deduplicate), a `type`, the `scope`
 | `release.published`      | `releaseId`, `entryIds`                               | A release is published (after its entries' own events) |
 | `environment_alias.changed` | `targetEnvironmentId` (`null` when removed)        | An alias is created, repointed or removed; `scope.environmentId` is the alias name |
 | `environment.deleted`    | `entryIds`                                            | An environment is deleted; `scope` is the deleted environment, and a large one sends several events splitting `entryIds`. Reliably delivered only to space-wide webhooks (the deleted environment's own are being removed) |
-| `delivery.refreshed` | `mode` (`refreshed` or `purged`), `entryIds`, `contentTypeApiIds`, `everything`, `sourceEventIds` | An environment's Delivery cache has settled after a change: fetches now get the new content. Revalidate your own cache on this, not on the publish (see below) |
+| `delivery.refreshed` | `mode` (`invalidated`, `refreshed` or `purged`), `entryIds`, `contentTypeApiIds`, `everything`, `sourceEventIds` | The Delivery cache processed the changed tags. Use this event to revalidate your own cache (see below) |
 | `delivery.refresh_requested` | none | Someone asked for the environment's Delivery cache to be refreshed (`POST …/delivery-cache/refresh`); `delivery.refreshed` follows |
 | `bulk.job_completed`     | `jobId`, `action` (`publish`, `unpublish`, `trash`, `restore`, `purge`, `import`, `asset_reindex`, `asset_move`, `asset_tag`, `asset_publish`, `asset_unpublish`, `asset_archive`, `content_type_delete`, `set_fields`, `search_reindex`, `starter_install`), `total`, `succeeded`, `failed` | A bulk job finishes |
 | `workflow_run.completed`, `workflow_run.declined`, `workflow_run.cancelled`, `workflow_run.failed`, `workflow_run.rolled_back` | `runId`, `workflowId`, `version`, `entryId`, `contentTypeApiId`, `reason` | A workflow run ends, one topic per outcome |
@@ -143,9 +143,9 @@ only if the change happened, never for a publish that was rolled back.
 If your site keeps its own cache of Delivery responses (Next.js `fetch` caching, a CDN, a static
 build), refresh it on `delivery.refreshed`. A publish's own event can reach you before the edge is
 fresh, so a fetch made on `entry.published` may cache the previous version again.
-`delivery.refreshed` arrives once the environment's Delivery cache has settled: it names the
+`delivery.refreshed` identifies the
 entries and content types that changed, or says `everything` when the change touched more (a
-menu, a redirect, a locale setting, a manual refresh, a large release).
+menu, a redirect, a locale setting, a manual refresh, a large release). Mode `purged` means the cache removed the tag. Mode `refreshed` means every selected hot URL returned a successful response, with at least one URL requested. Mode `invalidated` means the cache marked the tag stale and warming was disabled, skipped, incomplete or unsuccessful. Individual reads can still serve older content while replicas catch up or the cache revalidates.
 
 Tag your fetches with `entryTag(id)`, `typeTag(apiId)` and `environmentTag(space, environment)`,
 and point a webhook subscribed to `delivery.refreshed` at a route like this one:

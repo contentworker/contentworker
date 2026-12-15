@@ -49,7 +49,7 @@ import {
   type WorkflowNodeDeps,
   withSealedSecrets,
 } from '@contentworker/application';
-import { createD1Store } from '@contentworker/db';
+import { createCrawlPacer, createD1Store } from '@contentworker/db';
 import { type ApiKeyKind, type OutboxEntry, scopesForKind } from '@contentworker/domain';
 import type {
   AIProvider,
@@ -331,7 +331,10 @@ export function wireEdge(rawEnv: EdgeEnv, options: EdgeWireOptions = {}): EdgeWi
     assetSearch: assetSearchDeps(rag, { embed: Boolean(env.EMBEDDINGS_PROVIDER) }),
     ...(workflowEngine ? { workflowEngine } : {}),
     remoteFetcher: createRemoteFetcher(),
-    siteSource: createSiteSource(createRemoteFetcher()),
+    siteSource: createSiteSource(
+      createRemoteFetcher(),
+      session ? { pacer: createCrawlPacer(session) } : {},
+    ),
     spaceExportReader: createSpaceExportReader(),
     // The plugins' Worker Loader binding: a binding carries no authority of its own (each load
     // states its isolation), and the sandbox's isolate ids are namespaced apart from plugins'.

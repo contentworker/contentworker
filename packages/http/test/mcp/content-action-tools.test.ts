@@ -156,6 +156,21 @@ describe('finer content actions over MCP, as over HTTP', () => {
     expect((await call('entries_purge', { id })).text).toContain('content:delete:post');
   });
 
+  it('rejects a release-wide unpublish without leaving a pending action', async () => {
+    const { ctx, deps } = await setup();
+    const release = await createRelease(ctx, scope, { title: 'Launch' });
+    const call = await connect(deps, admin);
+    const result = await call('schedule_action', {
+      action: 'unpublish',
+      entityType: 'Release',
+      entityId: release.id,
+      scheduledFor: '2099-01-01T00:00:00Z',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('Unpublishing a release');
+    expect(await ctx.store.scheduledActions.list(scope)).toEqual([]);
+  });
+
   it('refuses every way down to a role that withholds unpublish', async () => {
     const { ctx, deps, entry } = await setup();
     const call = await connect(

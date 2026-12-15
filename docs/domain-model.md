@@ -1805,7 +1805,8 @@ sites, and its adapter (`@contentworker/adapters/site-source`) works over `Remot
   - A robots.txt that answers 5xx, or doesn't answer, means nothing is fetched, sitemaps
     included. The caller is told to try again.
 - Requests go a few at a time. When robots.txt asks a crawl delay, every request to the origin
-  after the first waits that long after the one before, across batches and calls.
+  after the first waits that long after the one before, across batches, spaces and workers. A site
+  requesting more than 10 seconds is declined.
 
 The use-cases (`packages/application/src/site-migrations.ts` and `site-migration-load.ts`) are
 `createMigrationRun`, `inventorySite`, `fetchSourcePages`, `clusterPages`, `getMigrationRun`,

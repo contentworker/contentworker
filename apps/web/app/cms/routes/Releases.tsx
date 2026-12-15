@@ -39,6 +39,8 @@ import { ConfirmDialog } from '~/cms/components/ConfirmDialog';
 import { type EntryRef, entryPath, entryRef } from '~/cms/components/dashboard/entry-titles';
 import { useEntriesById } from '~/cms/components/dashboard/use-entries-by-id';
 import { DiscardAsk, GuardCancel, useDiscardGuard } from '~/cms/components/discard-guard';
+import { ListReadError } from '~/cms/components/ListReadError';
+import { ListLoading, LoadingStatus } from '~/cms/components/loading';
 import { EmptyState, PageHeader } from '~/cms/components/page';
 import { ReleasePublishConfirm } from '~/cms/components/ReleasePublishConfirm';
 import { ResponsiveSheetContent } from '~/cms/components/responsive-sheet';
@@ -93,7 +95,6 @@ export function Releases() {
   const scheduledQuery = useScopedQuery(['scheduled-actions'], () => client.listScheduledActions());
   const releases = releasesQuery.data ?? [];
   const scheduled = scheduledQuery.data ?? [];
-  const loading = releasesQuery.isPending || scheduledQuery.isPending;
   const scheduledShown = scheduled.filter((a) => scheduledShow === 'all' || a.status === 'pending');
   const needle = query.trim().toLowerCase();
   const shown = releases.filter(
@@ -130,7 +131,8 @@ export function Releases() {
   const targetOf = (a: (typeof scheduled)[number]) =>
     (a.entityType === 'Release'
       ? releases.find((r) => r.id === a.entityId)?.title
-      : scheduledEntries.refs.get(a.entityId)?.title) ?? 'a deleted item';
+      : scheduledEntries.refs.get(a.entityId)?.title) ??
+    (a.entityType === 'Release' ? 'release' : 'entry');
 
   const cancel = (id: string) =>
     run(async () => {
@@ -163,8 +165,15 @@ export function Releases() {
         </TabsList>
 
         <TabsContent value="releases" className="mt-4">
-          {loading ? (
-            <div className="card space-y-3 p-5">
+          {releasesQuery.isError ? (
+            <ListReadError
+              resource="releases"
+              error={releasesQuery.error}
+              retry={releasesQuery.refetch}
+            />
+          ) : releasesQuery.isPending ? (
+            <div className="card space-y-3 p-5" aria-busy="true">
+              <LoadingStatus>Loading releases…</LoadingStatus>
               {[0, 1, 2].map((i) => (
                 <Skeleton key={i} className="h-10 w-full" />
               ))}
@@ -293,8 +302,14 @@ export function Releases() {
         </TabsContent>
 
         <TabsContent value="scheduled" className="mt-4">
-          {loading ? (
-            <Skeleton className="h-40 w-full" />
+          {scheduledQuery.isError ? (
+            <ListReadError
+              resource="scheduled actions"
+              error={scheduledQuery.error}
+              retry={scheduledQuery.refetch}
+            />
+          ) : scheduledQuery.isPending ? (
+            <ListLoading>Loading scheduled actions…</ListLoading>
           ) : scheduled.length === 0 ? (
             <EmptyState
               icon={CalendarClock}
@@ -326,7 +341,7 @@ export function Releases() {
                     title={
                       a.entityType === 'Release' ? (
                         (releases.find((r) => r.id === a.entityId)?.title ?? (
-                          <span className="text-muted-foreground">A deleted release</span>
+                          <span className="text-muted-foreground">Release title unavailable</span>
                         ))
                       ) : (
                         <EntryLink
@@ -502,10 +517,14 @@ function ReleaseDetailSheet(props: {
   // another release never inherits a half-answered confirm.
   const [askingFor, setAskingFor] = useState<string | null>(null);
 
-  const detail =
-    useScopedQuery(['release', props.releaseId], () => client.getRelease(props.releaseId ?? ''), {
+  const detailQuery = useScopedQuery(
+    ['release', props.releaseId],
+    () => client.getRelease(props.releaseId ?? ''),
+    {
       enabled: !!props.releaseId,
-    }).data ?? null;
+    },
+  );
+  const detail = detailQuery.data;
   const entriesQuery = useAllEntriesQuery({ enabled: !!props.releaseId });
   const entries = entriesQuery.data ?? [];
 
@@ -524,7 +543,7 @@ function ReleaseDetailSheet(props: {
   const members = useEntriesById(items.map((i) => i.entityId));
   const types = useContentTypesQuery().data ?? [];
   const candidates = entries.filter((e) => !memberIds.has(e.id));
-  const editable = release?.status === 'open';
+  const editable = detailQuery.isSuccess && release?.status === 'open';
   const asking = !!id && askingFor === id;
 
   const addEntry = () =>
@@ -577,14 +596,22 @@ function ReleaseDetailSheet(props: {
             </SheetDescription>
           ) : (
             <>
-              <SheetDescription className="sr-only">Loading the release</SheetDescription>
-              <Skeleton className="h-4 w-40" />
+              <SheetDescription className="sr-only">Release details</SheetDescription>
+              {detailQuery.isPending && <Skeleton className="h-4 w-40" />}
             </>
           )}
         </SheetHeader>
 
         <div className="space-y-5 px-4 pb-6">
-          {editable && (
+          {editable && entriesQuery.isError && (
+            <ListReadError
+              resource="entries"
+              error={entriesQuery.error}
+              retry={entriesQuery.refetch}
+            />
+          )}
+          {editable && entriesQuery.isPending && <ListLoading>Loading entries…</ListLoading>}
+          {editable && entriesQuery.isSuccess && (
             <div className="flex items-end gap-2">
               <div className="flex-1 space-y-1.5">
                 <Label>Add entry</Label>
@@ -621,7 +648,15 @@ function ReleaseDetailSheet(props: {
 
           <div className="space-y-2">
             <h3 className="font-medium text-sm">Entries</h3>
-            {items.length === 0 ? (
+            {detailQuery.isError ? (
+              <ListReadError
+                resource="release details"
+                error={detailQuery.error}
+                retry={detailQuery.refetch}
+              />
+            ) : detailQuery.isPending ? (
+              <ListLoading>Loading release details…</ListLoading>
+            ) : items.length === 0 ? (
               <p className="text-muted-foreground text-sm">No entries in this release yet.</p>
             ) : (
               <ul className="divide-y rounded-md border">

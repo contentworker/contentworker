@@ -1521,6 +1521,7 @@ export interface SchedulerJobRepo {
 
 /** The transactional view of the store handed to `withTransaction`. */
 export interface ContentStoreTx {
+  readonly scheduledActions: Pick<ScheduledActionRepo, 'finishPending'>;
   /** Only the purge's progress mark, which commits with the event that continues the purge. */
   readonly spaces: Pick<SpaceRepo, 'markEnvironmentPurgeProgress' | 'setLocaleSettings'>;
   readonly contentTypes: ContentTypeRepo;
@@ -1630,7 +1631,8 @@ export interface ScheduledActionRepo {
   create(scope: Scope, action: ScheduledAction): Promise<void>;
   get(scope: Scope, id: string): Promise<ScheduledAction | null>;
   list(scope: Scope, query?: { status?: string }): Promise<ScheduledAction[]>;
-  save(scope: Scope, action: ScheduledAction): Promise<void>;
+  /** Transitions a pending action, throwing TransactionConflictError if another writer won. */
+  finishPending(scope: Scope, action: ScheduledAction): Promise<void>;
   /** Pending actions due at/ before `now`, across every scope, oldest first. */
   findDue(now: string, limit?: number): Promise<ScopedScheduledAction[]>;
 }
