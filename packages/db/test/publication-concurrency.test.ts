@@ -143,7 +143,7 @@ it('commits only one launch notification for concurrent publishes', async () => 
 });
 
 it('a publish with expectedVersion preserves a concurrently saved draft', async () => {
-  const { ctx, scope, store, a } = await releaseFixture();
+  const { ctx, scope, store, first } = await releaseFixture();
   const uow = store.withTransaction.bind(store);
   const version = first.entry.currentVersion;
   store.withTransaction = (fn) =>
