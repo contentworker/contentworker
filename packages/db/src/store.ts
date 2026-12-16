@@ -739,7 +739,17 @@ function makeEntryRepo(
       return rows.map((r) => r.id);
     },
     async list(scope, query: EntryQuery) {
-      const advanced = isAdvancedQuery(query);
+      // The recent-entry chooser needs only the newest rows. Keep an unfiltered
+      // page in SQL even when the type is larger than the JS predicate scan cap.
+      const newestFirst =
+        query.order?.length === 1 &&
+        query.order[0]?.field === 'sys.updatedAt' &&
+        query.order[0].direction === 'desc' &&
+        query.afterRow === undefined &&
+        query.afterEntryId === undefined &&
+        query.after === undefined &&
+        !isAdvancedQuery({ ...query, order: undefined });
+      const advanced = !newestFirst && isAdvancedQuery(query);
       const conditions = [scopeFilter(schema.entries, scope)];
       if (query.contentTypeApiId) {
         conditions.push(eq(schema.entries.contentTypeApiId, query.contentTypeApiId));
@@ -805,7 +815,9 @@ function makeEntryRepo(
               ? [asc(schema.entries.id)]
               : rowKeyset
                 ? [asc(schema.entries.updatedAt), asc(schema.entries.id)]
-                : [asc(schema.entries.updatedAt)]),
+                : newestFirst
+                  ? [desc(schema.entries.updatedAt), asc(schema.entries.id)]
+                  : [asc(schema.entries.updatedAt)]),
         )
         .$dynamic();
       // SQL pagination is only valid when there are no JS-side field predicates;

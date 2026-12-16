@@ -107,17 +107,18 @@ export function previewRoutes(deps: AuthDeps): Hono<AuthVars> {
     requireScope(SCOPES.previewRead),
     async (c) => {
       const principal = c.get('principal');
-      const items = await suggestEntries(ctx, scopeOf(c), {
-        q: c.req.query('q'),
-        contentTypeApiId: c.req.query('content_type'),
-        locale: c.req.query('locale'),
-        limit: clampCount(c.req.query('limit'), SUGGEST_MAX_LIMIT, { min: 1 }),
-      });
-      // Same content gate as any other read: a chooser must not reveal the
-      // existence of types the caller cannot read.
-      return c.json({
-        items: items.filter((i) => canAccessContentType(principal, 'read', i.contentType)),
-      });
+      const items = await suggestEntries(
+        ctx,
+        scopeOf(c),
+        {
+          q: c.req.query('q'),
+          contentTypeApiId: c.req.query('content_type'),
+          locale: c.req.query('locale'),
+          limit: clampCount(c.req.query('limit'), SUGGEST_MAX_LIMIT, { min: 1 }),
+        },
+        principal,
+      );
+      return c.json({ items });
     },
   );
 

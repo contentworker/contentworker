@@ -89,6 +89,13 @@ See [Auth & RBAC](./auth-and-rbac.md#oauth-21-for-mcp-clients).
 
 ## Tools
 
+With `preview:read`, `entries_query` and `entries_get` return locale maps by default.
+Pass `locale` to resolve fields through the space’s fallback chain. Set `trashed: true`
+on `entries_query` to page through the trash with the same filters and ordering.
+`entries_list_trashed` keeps its array response for existing clients.
+`entries_suggest` limits results after checking type grants. An empty search returns
+recently updated entries, using the entry ID when the display field is hidden.
+
 Delivery readers can page through sitemap JSON with `delivered_sitemap_list` or get crawler XML with `delivered_sitemap_xml`. XML requires the site’s `base`. Pass an index’s `page` token to read a child file.
 
 Delivery readers can list enabled redirects with `delivered_redirects_list` and match a path and locale with `delivered_redirect_resolve`.

@@ -41,7 +41,8 @@ export function registerTrashTools(server: McpServer, t: ToolContext): void {
   server.registerTool(
     'entries_list_trashed',
     {
-      description: 'List the entries currently in the trash.',
+      description:
+        'List trashed entries. Use entries_query with trashed=true for cursor paging, filters and locale resolution.',
       inputSchema: toolSchema('entries_list_trashed', () =>
         z.object({
           contentType: z.string().optional(),

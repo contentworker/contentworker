@@ -174,7 +174,7 @@ describe('the assistant’s MCP tools', () => {
     );
     const get = tools.get('entries_get')!;
     expect(get.scoped).toEqual({ space: true, environment: true });
-    expect(Object.keys(get.inputSchema.properties ?? {})).toEqual(['id']);
+    expect(Object.keys(get.inputSchema.properties ?? {})).toEqual(['id', 'locale']);
     // The documentation isn't per space: no scope to fill.
     expect(tools.get('docs_search')!.scoped).toEqual({ space: false, environment: false });
   });

@@ -55,6 +55,12 @@ Your client lists the tools your token's scopes can use, with their descriptions
 and input schemas, when it connects. Each tool checks the token's scopes and role grants before it runs, and writes go
 through the same validation, versioning and events as a person's.
 
+With a Preview key, use `entries_suggest` to find an entry by title or leave the
+search empty to see recent edits. Pass `locale` to `entries_get` or `entries_query`
+for resolved values, or omit it for all translations. To browse the trash, call
+`entries_query` with `trashed: true`. Pass `nextCursor` back as `cursor` and keep
+the same filters and order on each page.
+
 With a Delivery key, use `delivered_routes_list` to discover published URL patterns.
 Pass a Delivery query string such as `content_type=article&locale=de&limit=10` to
 `delivered_entries_list` in `query`. Fetch one published entry with `delivered_entry_get`.
