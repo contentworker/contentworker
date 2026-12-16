@@ -3694,7 +3694,7 @@ function makeWebhookRepo(x: Exec): WebhookRepo {
             eq(schema.webhookDeliveries.webhookId, webhookId),
           ),
         )
-        .orderBy(desc(schema.webhookDeliveries.createdAt))
+        .orderBy(desc(schema.webhookDeliveries.createdAt), desc(schema.webhookDeliveries.id))
         .limit(opts?.limit ?? 50);
       return rows.map(toDeliveryRecord);
     },

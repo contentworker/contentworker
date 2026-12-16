@@ -494,7 +494,12 @@ describe('D1 store (contract)', () => {
       eventType: 'webhook.test',
       resendOf: plain.id,
     });
-    const [resent] = await store.webhooks.listDeliveries(scope, webhookId);
+    // A resend can share a millisecond with the original. Force the tie before limiting.
+    await testDb
+      .prepare('UPDATE webhook_deliveries SET created_at = ? WHERE space_id = ? AND webhook_id = ?')
+      .bind(clock.now().getTime(), scope.spaceId, webhookId)
+      .run();
+    const [resent] = await store.webhooks.listDeliveries(scope, webhookId, { limit: 1 });
     if (!resent) throw new Error('no resend');
     expect(await store.webhooks.getDelivery(scope, webhookId, resent.id)).toEqual(resent);
     expect(resent).toMatchObject({
