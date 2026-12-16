@@ -2228,3 +2228,31 @@ for (const { path, resource, endpoint, tab, empty } of editorialLists) {
     await expect(panel.getByText(empty, { exact: true })).toBeVisible();
   });
 }
+
+test('collection sidebar distinguishes pending, forbidden, failed and empty reads', async ({
+  page,
+}) => {
+  let status = 403;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**${MGMT}/asset-collections?*`, async (route) => {
+    await gate;
+    await route.fulfill({
+      status,
+      json: status === 200 ? { items: [] } : { error: { message: 'Query failed' } },
+    });
+  });
+  await openCms(page, '/assets');
+  const nav = page.getByRole('navigation', { name: 'Collections' });
+  await expect(nav.getByText('Loading collections…')).toBeVisible();
+  release();
+  await expect(nav.getByText('Your role can’t view collections')).toBeVisible();
+  status = 503;
+  await nav.getByRole('button', { name: 'Retry' }).click();
+  await expect(nav.getByText('Collections didn’t load')).toBeVisible();
+  status = 200;
+  await nav.getByRole('button', { name: 'Retry' }).click();
+  await expect(nav.getByText(/Gather assets from any folder/)).toBeVisible();
+});

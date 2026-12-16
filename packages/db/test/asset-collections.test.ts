@@ -10,12 +10,16 @@ import {
   createSpace,
   deleteAsset,
   listAssetCollectionItems,
+  listAssetShareLinkPage,
   publishAsset,
+  removeFromAssetCollection,
   requestAssetZip,
   revokeAssetShareLink,
   sharedAssetFile,
   startMultipartAssetFileReplacement,
   startMultipartAssetUpload,
+  unpublishAsset,
+  updateAssetCollection,
 } from '@contentworker/application';
 import { TransactionConflictError } from '@contentworker/ports';
 import { FakeBlobStore, FakePasswordHasher, FixedClock } from '@contentworker/test-kit';
@@ -214,10 +218,11 @@ describe('share links, zip jobs and uploads on D1', () => {
       ),
     ).rejects.toBeInstanceOf(TransactionConflictError);
     expect(
-      await store.assetShareLinks.list(scope, { now: new Date('2026-01-01T00:00:00.000Z') }),
+      (await store.assetShareLinks.list(scope, { now: new Date('2026-01-01T00:00:00.000Z') }))
+        .items,
     ).toEqual([]);
     expect(
-      await store.assetShareLinks.list(scope, { now: new Date(), includeInactive: true }),
+      (await store.assetShareLinks.list(scope, { now: new Date(), includeInactive: true })).items,
     ).toHaveLength(1);
     expect(
       await sharedAssetFile(store, scope, { targetType: 'asset', targetId: a.id }, a.id),
@@ -355,4 +360,108 @@ describe('replacing a file in parts on D1', () => {
     expect(await store.assetUploads.listForAsset(scope, a.id)).toEqual([]);
     expect((await store.assets.listVersions(scope, a.id)).map((v) => v.version)).toContain(1);
   });
+});
+
+it('refuses a share and its outbox event when publication was withdrawn before commit', async () => {
+  const { ctx, scope, upload } = await harness();
+  const asset = await upload('logo.png');
+  await publishAsset(ctx, scope, asset.id);
+  const original = store.withTransaction.bind(store);
+  store.withTransaction = (fn) =>
+    original(async (tx) => {
+      store.withTransaction = original;
+      const result = await fn(tx);
+      await unpublishAsset(ctx, scope, asset.id);
+      return result;
+    });
+  await expect(
+    createAssetShareLink(ctx, scope, {
+      targetType: 'asset',
+      targetId: asset.id,
+      expiresAt: '2026-01-03',
+    }),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await store.assetShareLinks.list(scope, { now: ctx.clock.now() })).items).toEqual([]);
+  const row = await testDb
+    .prepare(
+      "SELECT count(*) n FROM outbox WHERE json_extract(payload,'$.scope.spaceId')=? AND type='asset_share.created'",
+    )
+    .bind(scope.spaceId)
+    .first();
+  expect(row?.n).toBe(0);
+});
+it('preserves concurrent patches to different collection fields', async () => {
+  const { ctx, scope } = await harness();
+  const c = await createAssetCollection(ctx, scope, { name: 'Press', description: 'old' });
+  const original = store.withTransaction.bind(store);
+  store.withTransaction = (fn) =>
+    original(async (tx) => {
+      store.withTransaction = original;
+      const result = await fn(tx);
+      await updateAssetCollection(ctx, scope, c.id, { description: 'new' });
+      return result;
+    });
+  const updated = await updateAssetCollection(ctx, scope, c.id, { name: 'Press kit' });
+  expect(updated).toMatchObject({ name: 'Press kit', description: 'new' });
+  expect(await store.assetCollections.get(scope, c.id)).toEqual(updated);
+});
+it('counts a concurrent membership change and announces it only once', async () => {
+  const { ctx, scope, upload } = await harness();
+  const collection = await createAssetCollection(ctx, scope, { name: 'Press' });
+  const asset = await upload('logo.png');
+  for (const change of ['add', 'remove']) {
+    const original = store.withTransaction.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let arrivals = 0;
+    store.withTransaction = (fn) =>
+      original(async (tx) => {
+        const result = await fn(tx);
+        if (++arrivals === 2) release();
+        await gate;
+        return result;
+      });
+    try {
+      const run = async () =>
+        change === 'add'
+          ? (await addToAssetCollection(ctx, scope, collection.id, [asset.id])).added
+          : (await removeFromAssetCollection(ctx, scope, collection.id, [asset.id])).removed;
+      expect((await Promise.all([run(), run()])).sort()).toEqual([0, 1]);
+    } finally {
+      store.withTransaction = original;
+    }
+    expect(await store.assetCollections.listItemIds(scope, collection.id)).toEqual(
+      change === 'add' ? [asset.id] : [],
+    );
+  }
+  const events = await testDb
+    .prepare(
+      "SELECT count(*) n FROM outbox WHERE json_extract(payload,'$.collectionId')=? AND type='asset_collection.changed'",
+    )
+    .bind(collection.id)
+    .first();
+  expect(events?.n).toBe(3);
+});
+it('pages past 200 active share links on one target with identical timestamps', async () => {
+  const { ctx, scope } = await harness();
+  const c = await createAssetCollection(ctx, scope, { name: 'Press' });
+  const ids = [];
+  for (let i = 0; i < 201; i++) {
+    const link = await createAssetShareLink(ctx, scope, {
+      targetType: 'collection',
+      targetId: c.id,
+      expiresAt: '2026-01-03',
+    });
+    ids.push(link.id);
+  }
+  const query = { targetType: 'collection' as const, targetId: c.id };
+  const first = await listAssetShareLinkPage(ctx, scope, query);
+  expect(first.items).toHaveLength(200);
+  expect(first.nextCursor).toBeTruthy();
+  const last = await listAssetShareLinkPage(ctx, scope, { ...query, cursor: first.nextCursor });
+  expect(last.items).toHaveLength(1);
+  expect(last.nextCursor).toBeUndefined();
+  expect([...first.items, ...last.items].map((l) => l.id).sort()).toEqual(ids.sort());
 });

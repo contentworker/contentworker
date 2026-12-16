@@ -572,14 +572,14 @@ async function removeAsset(
   const videoId = asset.file.video?.videoId;
   const [twins, collections] = await Promise.all([
     duplicatesOf(ctx, scope, asset),
-    ctx.store.assetCollections.collectionsOf(scope, id, MAX_COLLECTIONS_ANNOUNCED),
+    ctx.store.assetCollections.collectionsOf(scope, id, MAX_COLLECTIONS_ANNOUNCED + 1),
   ]);
   try {
     await ctx.store.withTransaction(async (tx) => {
       // Its memberships go with the row (the store deletes them in the same batch); each
       // collection it leaves is announced, so what lists the collection is purged.
       await tx.assets.delete(scope, id);
-      for (const collectionId of collections) {
+      for (const collectionId of collections.slice(0, MAX_COLLECTIONS_ANNOUNCED)) {
         await tx.outbox.append({
           id: ctx.ids.newId(),
           type: 'asset_collection.changed',
@@ -611,6 +611,9 @@ async function removeAsset(
         scope,
         occurredAt: now,
         assetId: id,
+        ...(collections.length > MAX_COLLECTIONS_ANNOUNCED
+          ? { collectionPurgeOverflow: true }
+          : {}),
         ...(videoId ? { videoId } : { r2Key: assetFileKey(scope, asset) }),
       });
     });
@@ -624,8 +627,8 @@ async function removeAsset(
 }
 
 /**
- * Most collections a deleted asset announces leaving. Past it, a share page of another collection
- * that held it lists it until the page's own max-age runs out (its file already 404s).
+ * Most individual collections a deletion announces. Beyond this, the delete event also purges
+ * all collection pages in the environment.
  */
 const MAX_COLLECTIONS_ANNOUNCED = 100;
 

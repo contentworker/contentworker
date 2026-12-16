@@ -75,6 +75,7 @@ export function AssetShareDialog(props: {
   published?: boolean;
   /** For an asset: archived, it can't be published until it is restored. */
   archived?: boolean;
+  hostedVideo?: boolean;
   /** The asset was published from here, so it could be shared. */
   onPublished?: (asset: Asset) => void;
   /** A publish from here got no answer, so the asset should be read again. */
@@ -350,11 +351,17 @@ export function AssetShareDialog(props: {
         <DialogHeader>
           <DialogTitle className="truncate">Share “{target.name}”</DialogTitle>
           <DialogDescription>
-            Anyone with the link can view {what} until it expires or you revoke it. Only published
-            files are shared
-            {target.type === 'collection'
-              ? ': drafts in the collection stay off the page until they are published.'
-              : '.'}
+            {props.hostedVideo ? (
+              'Share links are available for uploaded files. Hosted videos use streaming playback.'
+            ) : (
+              <>
+                Anyone with the link can view {what} until it expires or you revoke it. Only
+                published files are shared
+                {target.type === 'collection'
+                  ? ': drafts in the collection stay off the page until they are published.'
+                  : '.'}
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -387,7 +394,7 @@ export function AssetShareDialog(props: {
           </Alert>
         ) : (
           <>
-            {archived ? (
+            {archived && !props.hostedVideo ? (
               <Alert variant="warning">
                 <AlertTitle>Restore it to share it</AlertTitle>
                 <AlertDescription>
@@ -407,7 +414,15 @@ export function AssetShareDialog(props: {
                 <AlertDescription>{publishFailed.said}</AlertDescription>
               </Alert>
             ) : null}
-            {archived ? null : unpublished ? (
+            {props.hostedVideo ? (
+              <Alert>
+                <AlertTitle>Hosted video uses a playback link</AlertTitle>
+                <AlertDescription>
+                  Once processing is complete, publish the video to make its playback URL available
+                  through Delivery.
+                </AlertDescription>
+              </Alert>
+            ) : archived ? null : unpublished ? (
               <Alert variant="warning">
                 <AlertTitle>Publish it to share it</AlertTitle>
                 <AlertDescription>

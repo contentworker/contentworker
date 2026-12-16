@@ -71,6 +71,7 @@ function renderDialog(
     type?: 'asset' | 'collection';
     published?: boolean;
     archived?: boolean;
+    hostedVideo?: boolean;
     name?: string;
     onPublished?: () => void;
   } = {},
@@ -87,6 +88,7 @@ function renderDialog(
           target={{ type, id: type === 'asset' ? 'a1' : 'c1', name: props.name ?? 'hero.jpg' }}
           {...(type === 'asset' ? { published: props.published ?? true } : {})}
           {...(props.onPublished ? { onPublished: props.onPublished } : {})}
+          hostedVideo={props.hostedVideo}
           {...(props.archived ? { archived: true } : {})}
         />
       </ToastProvider>
@@ -370,4 +372,12 @@ describe('sharing an asset or a collection', () => {
     const choice = within(form).getByRole('radiogroup', { name: 'Expires after' });
     expect(choice.getAttribute('aria-describedby')).toBe(alert.id);
   });
+});
+
+it('explains hosted video playback and keeps existing links available for revocation', async () => {
+  links = [link()];
+  renderDialog({ hostedVideo: true });
+  expect(await screen.findByText('Hosted video uses a playback link')).toBeTruthy();
+  expect(screen.queryByRole('form', { name: 'New share link' })).toBeNull();
+  expect(screen.getByRole('button', { name: /revoke/i })).toBeTruthy();
 });

@@ -109,25 +109,20 @@ export async function updateAssetCollection(
   id: string,
   patch: { readonly name?: string; readonly description?: string },
 ): Promise<AssetCollection> {
-  const current = await collectionOrThrow(ctx, scope, id);
-  const { description: _old, ...rest } = current;
-  const description =
-    patch.description === undefined
-      ? current.description
-      : assetCollectionDescription(patch.description);
-  const updated: AssetCollection = {
-    ...rest,
-    name: patch.name === undefined ? current.name : assetCollectionName(patch.name),
-    ...(description ? { description } : {}),
-    updatedAt: ctx.clock.now().toISOString(),
-  };
   await gone(id, () =>
     ctx.store.withTransaction(async (tx) => {
-      await tx.assetCollections.save(scope, updated);
+      await tx.assetCollections.save(scope, {
+        id,
+        updatedAt: ctx.clock.now().toISOString(),
+        ...(patch.name !== undefined ? { name: assetCollectionName(patch.name) } : {}),
+        ...(patch.description !== undefined
+          ? { description: assetCollectionDescription(patch.description) ?? null }
+          : {}),
+      });
       await announce(ctx, tx, scope, id);
     }),
   );
-  return updated;
+  return collectionOrThrow(ctx, scope, id);
 }
 
 /** Deletes a collection and its memberships; the assets stay where they are. */
@@ -143,6 +138,16 @@ export async function deleteAssetCollection(
   });
 }
 
+/** Recompute the delta if another writer changed the membership before our batch committed. */
+async function retryMembershipChange<T>(change: () => Promise<T>): Promise<T> {
+  try {
+    return await change();
+  } catch (error) {
+    if (!(error instanceof TransactionConflictError)) throw error;
+    return change();
+  }
+}
+
 /**
  * Adds assets after the collection's last member, in the order given. Assets already in it stay
  * where they are, and ids that aren't assets here are skipped (named in `skipped`). A collection
@@ -156,18 +161,19 @@ export async function addToAssetCollection(
   assetIds: readonly string[],
 ): Promise<{ readonly added: number; readonly skipped: readonly string[] }> {
   const ids = collectionChangeIds(assetIds);
-  const [collection, members, found] = await Promise.all([
-    collectionOrThrow(ctx, scope, id),
-    ctx.store.assetCollections.listItemIds(scope, id),
-    ctx.store.assets.getMany(scope, ids),
-  ]);
-  const present = new Set(members);
-  const exists = new Set(found.map((a) => a.id));
-  const adding = ids.filter((a) => exists.has(a) && !present.has(a));
-  const full = () => new ConflictError(`A collection holds at most ${MAX_COLLECTION_ITEMS} assets`);
-  if (collection.itemCount + adding.length > MAX_COLLECTION_ITEMS) throw full();
-  if (adding.length > 0) {
-    try {
+  return retryMembershipChange(async () => {
+    const [collection, members, found] = await Promise.all([
+      collectionOrThrow(ctx, scope, id),
+      ctx.store.assetCollections.listItemIds(scope, id),
+      ctx.store.assets.getMany(scope, ids),
+    ]);
+    const present = new Set(members);
+    const exists = new Set(found.map((a) => a.id));
+    const adding = ids.filter((a) => exists.has(a) && !present.has(a));
+    const full = () =>
+      new ConflictError(`A collection holds at most ${MAX_COLLECTION_ITEMS} assets`);
+    if (collection.itemCount + adding.length > MAX_COLLECTION_ITEMS) throw full();
+    if (adding.length > 0) {
       await ctx.store.withTransaction(async (tx) => {
         await tx.assetCollections.addItems(
           scope,
@@ -175,21 +181,13 @@ export async function addToAssetCollection(
           adding,
           ctx.clock.now(),
           MAX_COLLECTION_ITEMS,
+          adding.length,
         );
         await announce(ctx, tx, scope, id);
       });
-    } catch (err) {
-      if (err instanceof TransactionConflictError) {
-        // Deleted, or filled by another add, since the check.
-        if (!(await ctx.store.assetCollections.get(scope, id))) {
-          throw new NotFoundError('AssetCollection', id);
-        }
-        throw full();
-      }
-      throw err;
     }
-  }
-  return { added: adding.length, skipped: ids.filter((a) => !exists.has(a)) };
+    return { added: adding.length, skipped: ids.filter((a) => !exists.has(a)) };
+  });
 }
 
 /** Takes assets out of a collection (never out of the library). Ids not in it are ignored. */
@@ -200,16 +198,18 @@ export async function removeFromAssetCollection(
   assetIds: readonly string[],
 ): Promise<{ readonly removed: number }> {
   const ids = collectionChangeIds(assetIds);
-  await collectionOrThrow(ctx, scope, id);
-  const members = new Set(await ctx.store.assetCollections.listItemIds(scope, id));
-  const removing = ids.filter((a) => members.has(a));
-  if (removing.length > 0) {
-    await ctx.store.withTransaction(async (tx) => {
-      await tx.assetCollections.removeItems(scope, id, removing);
-      await announce(ctx, tx, scope, id);
-    });
-  }
-  return { removed: removing.length };
+  return retryMembershipChange(async () => {
+    await collectionOrThrow(ctx, scope, id);
+    const members = new Set(await ctx.store.assetCollections.listItemIds(scope, id));
+    const removing = ids.filter((a) => members.has(a));
+    if (removing.length > 0) {
+      await ctx.store.withTransaction(async (tx) => {
+        await tx.assetCollections.removeItems(scope, id, removing, removing.length);
+        await announce(ctx, tx, scope, id);
+      });
+    }
+    return { removed: removing.length };
+  });
 }
 
 /**

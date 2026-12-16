@@ -437,10 +437,10 @@ Migration `0016_asset_collections` adds five environment-scoped tables (mirrored
   cached `Media` entrypoint, tagged `cws:<space>:<env>:<link>`, `cwa:<space>:<env>:<asset>` for an asset link or
   `cwc:<space>:<env>:<collection>` for a collection, and `cwe:<space>:<env>`, and cached at the edge for at most an hour and never past the expiry; the
   gateway hands the browser `private, no-store` for a page and `private, max-age=300` for a file.
-  A wrong password re-renders the form (`200`), a locked page's file is `401`, the limit is `429`.
+  A wrong password re-renders the form (`401`), a locked page's file is `401`, the limit is `429`.
   `asset_share.revoked` revokes the link's tag now and again after 90 s; `asset_collection.changed`
   purges the collection's tag; `asset.published`, `asset.unpublished` and `asset.rights_changed`
-  purge the tag of each collection holding the asset (at most 100, `MAX_COLLECTIONS_PURGED`). An
+  purge the tags of up to 100 collections holding the asset. Above that count they purge the media environment tag. An
   optional password (8 to 256 characters) is hashed with PBKDF2 (`@contentworker/security`
   `credentials`, moved from `apps/web`) and never returned. The unlock form (`POST …/unlock`) is
   limited to 10 a minute per link and client address by the media worker's `RATE_LIMIT_SHARE_UNLOCK`

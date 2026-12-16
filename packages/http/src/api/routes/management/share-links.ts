@@ -1,8 +1,10 @@
 import {
   auditActor,
+  clampCount,
   createAssetShareLink,
   getAssetShareLink,
-  listAssetShareLinks,
+  listAssetShareLinkPage,
+  MAX_SHARE_LINKS_LISTED,
   revokeAssetShareLink,
 } from '@contentworker/application';
 import { SCOPES, ValidationError } from '@contentworker/domain';
@@ -26,6 +28,8 @@ export function shareLinksRoutes(deps: AuthDeps): Hono<AuthVars> {
       ok: shareLinkDocs.shareLinkList,
       description: 'Newest first; active links only unless includeInactive=true.',
       query: {
+        limit: 'Page size (1–200)',
+        cursor: 'nextCursor from the previous page',
         targetType: 'asset | collection',
         targetId: 'An asset or collection id',
         includeInactive: 'true to list expired and revoked links too',
@@ -38,13 +42,15 @@ export function shareLinksRoutes(deps: AuthDeps): Hono<AuthVars> {
         throw new ValidationError([{ field: 'targetType', message: 'asset or collection' }]);
       }
       const targetId = c.req.query('targetId');
-      return c.json({
-        items: await listAssetShareLinks(ctx, scopeOf(c), {
+      return c.json(
+        await listAssetShareLinkPage(ctx, scopeOf(c), {
+          limit: clampCount(c.req.query('limit'), MAX_SHARE_LINKS_LISTED, { min: 1 }),
+          cursor: c.req.query('cursor'),
           ...(targetType ? { targetType } : {}),
           ...(targetId ? { targetId } : {}),
           includeInactive: c.req.query('includeInactive') === 'true',
         }),
-      });
+      );
     },
   );
   app.post(

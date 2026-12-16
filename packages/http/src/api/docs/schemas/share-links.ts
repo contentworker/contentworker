@@ -16,4 +16,7 @@ export const shareLink = z.object({
     .describe('The link to hand out, on the media origin (absent without MEDIA_PUBLIC_URL)'),
 });
 
-export const shareLinkList = z.object({ items: z.array(shareLink) });
+export const shareLinkList = z.object({
+  items: z.array(shareLink),
+  nextCursor: z.string().optional(),
+});

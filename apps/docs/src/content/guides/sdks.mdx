@@ -437,6 +437,8 @@ the loop reads, as does `cma.entries.iterate`; `cma.entries.list` returns one pa
 drafts included, and pages with `cursor`. A Delivery client reads a collection's published assets with
 `client.getCollection(id, { limit, cursor, locale })`.
 
+`cma.assets.shareLinks.list()` follows every page. Use `listPage({ limit, cursor })` to read one page and its `nextCursor`.
+
 ### Errors
 
 A failed call throws `ManagementError` with the `status`, the API's error `code`, the parsed

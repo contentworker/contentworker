@@ -13,7 +13,7 @@ you allow it, a download button.
 - Creating, listing and revoking links needs `content:publish`. The list carries each link's URL, so
   it is as sensitive as the links.
 - An asset must be **published** to be shared. A draft or archived asset is refused with a **409**:
-  publish it first.
+  publish it first. Hosted Stream videos use their playback URLs. A direct share request for one returns **409**, and collection shares omit them. Uploaded video files can be shared.
 - A link shows only what is published when someone opens it. Unpublishing an asset removes it from
   the page (and from its files) within a couple of minutes, and a collection's page lists only its
   published members, so a draft is never exposed through a link.
@@ -46,7 +46,8 @@ The response (`201`) is the link: `id`, `expiresAt`, `allowDownload`, `hasPasswo
 `https://media.cms.example.com/s/{space}/{env}/{linkId}/{token}`. The token is part of the address, so
 the address can't be guessed or edited into another link's. `GET …/share-links` lists links newest
 first (`targetType`, `targetId` and `includeInactive=true` filter; expired and revoked links are
-left out by default), and `GET …/share-links/{id}` reads one.
+left out by default). Pass the returned `nextCursor` as `cursor` for the next page (up to 200 links per page).
+`GET …/share-links/{id}` reads one.
 
 ## What the visitor sees
 

@@ -2660,8 +2660,18 @@ export function createManagementClient(
         targetId: target.targetId,
       });
       if (target.includeInactive) params.set('includeInactive', 'true');
-      const r = await req<{ items: AssetShareLink[] }>('GET', `${mgmt}/share-links?${params}`);
-      return r.items;
+      const links: AssetShareLink[] = [];
+      let cursor: string | undefined;
+      do {
+        if (cursor) params.set('cursor', cursor);
+        const page = await req<{ items: AssetShareLink[]; nextCursor?: string }>(
+          'GET',
+          `${mgmt}/share-links?${params}`,
+        );
+        links.push(...page.items);
+        cursor = page.nextCursor;
+      } while (cursor);
+      return links;
     },
     /** Makes a link; an asset must be published (409 otherwise). */
     createShareLink(input: ShareLinkInput): Promise<AssetShareLink> {

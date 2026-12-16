@@ -131,7 +131,26 @@ describe('collection, share, upload and zip tools (MCP), on the HTTP routes’ u
     })) as { body: { id: string; hasPassword: boolean }; text: string };
     expect(link.body.hasPassword).toBe(true);
     expect(link.text).not.toContain('long enough');
-    expect(((await call('share_links_list')).body as { items: unknown[] }).items).toHaveLength(1);
+    const second = (
+      await call('share_link_create', {
+        targetType: 'asset',
+        targetId: a.id,
+        expiresAt: '2026-01-02T00:00:00.000Z',
+      })
+    ).body as { id: string };
+    const page = (await call('share_links_list', { limit: 1 })).body as {
+      items: { id: string }[];
+      nextCursor: string;
+    };
+    // The fixed clock ties both creation timestamps. The id breaks the tie in descending order.
+    const [firstId, lastId] = [link.body.id, second.id].sort().reverse();
+    expect(page.items.map((item) => item.id)).toEqual([firstId]);
+    const last = (await call('share_links_list', { cursor: page.nextCursor, limit: 1 })).body as {
+      items: { id: string }[];
+      nextCursor?: string;
+    };
+    expect(last.items.map((item) => item.id)).toEqual([lastId]);
+    expect(last.nextCursor).toBeUndefined();
     expect(((await call('share_link_get', { id: link.body.id })).body as { id: string }).id).toBe(
       link.body.id,
     );
@@ -251,4 +270,28 @@ describe('collection, share, upload and zip tools (MCP), on the HTTP routes’ u
     expect((await granted('asset_collection_assets_list', { id: c.id })).isError).toBe(true);
     expect((await granted('asset_collections_list')).isError).toBe(false);
   });
+});
+
+it('reads an ordered published collection as a Delivery-only principal', async () => {
+  const { ctx, deps, add } = await setup();
+  const [draft, first, second] = [
+    await add('draft.png'),
+    await add('one.png'),
+    await add('two.png'),
+  ];
+  await publishAsset(ctx, scope, first.id);
+  await publishAsset(ctx, scope, second.id);
+  const manage = await connect(deps, admin);
+  const { id } = (await manage('asset_collections_create', { name: 'Kit' })).body as { id: string };
+  await manage('asset_collection_assets_add', { id, assetIds: [second.id, draft.id, first.id] });
+  const read = await connect(deps, { kind: 'cda', spaceId: SPACE, scopes: [SCOPES.deliveryRead] });
+  const page = (await read('delivered_collection_get', { id, limit: 1, locale: 'en-US' })).body as {
+    items: { id: string }[];
+    nextCursor: string;
+  };
+  expect(page.items.map((i) => i.id)).toEqual([second.id]);
+  expect(page.nextCursor).toBeTruthy();
+  expect(
+    (await read('delivered_collection_get', { id, cursor: page.nextCursor })).body,
+  ).toMatchObject({ items: [{ id: first.id }] });
 });

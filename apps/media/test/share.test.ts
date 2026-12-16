@@ -9,7 +9,9 @@ import {
   createAssetCollection,
   createAssetShareLink,
   createSpace,
+  createVideoAsset,
   publishAsset,
+  refreshVideoAsset,
   revokeAssetShareLink,
   setAssetMetadata,
   setLocaleSettings,
@@ -19,7 +21,7 @@ import {
 import { createD1Store } from '@contentworker/db';
 import { SCOPES } from '@contentworker/domain';
 import { pbkdf2PasswordHasher } from '@contentworker/security/credentials';
-import { FakeBlobStore } from '@contentworker/test-kit';
+import { FakeBlobStore, FakeVideoHost } from '@contentworker/test-kit';
 import { describe, expect, it } from 'vitest';
 import { handleShareRequest } from '../src/share';
 
@@ -351,4 +353,31 @@ describe('share links on the media origin', () => {
     expect(res.status).toBe(200);
     expect(await textOf(res)).toBe('S-BYTES');
   });
+});
+
+it('refuses direct shares of hosted videos and omits them from both collection representations', async () => {
+  const { scope, ctx, collection, url, pdf, image } = await sharedCollection();
+  const video = new FakeVideoHost();
+  const withVideo = { ...ctx, video };
+  const { asset, upload } = await createVideoAsset(withVideo, scope, {
+    fileName: 'intro.mp4',
+    contentType: 'video/mp4',
+  });
+  video.setVideo(upload.videoId, { status: 'ready', hlsUrl: 'https://cdn.example/intro.m3u8' });
+  await refreshVideoAsset(withVideo, scope, asset.id);
+  await publishAsset(withVideo, scope, asset.id);
+  await expect(
+    createAssetShareLink(withVideo, scope, {
+      targetId: asset.id,
+      targetType: 'asset',
+      expiresAt: inDays(1),
+    }),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  await addToAssetCollection(ctx, scope, collection.id, [asset.id]);
+  const html = await textOf(await SELF.fetch(url));
+  expect(html).not.toContain('intro.mp4');
+  const json = (await (await SELF.fetch(url + '?format=json')).json()) as {
+    files: { assetId: string }[];
+  };
+  expect(json.files.map((f) => f.assetId)).toEqual([pdf.id, image.id]);
 });

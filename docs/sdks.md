@@ -677,6 +677,7 @@ cma.assets.collections.list({ limit?, cursor? }) / .iterate({ limit? }) / .get(i
 cma.assets.collections.update(id, { name?, description? }) / .delete(id)
 cma.assets.collections.assets(id, query?) / .iterateAssets(id, query?)   // members, in order
 cma.assets.collections.add(id, assetIds) / .remove(id, assetIds) / .reorder(id, assetIds)
+cma.assets.shareLinks.listPage({ targetType?, targetId?, includeInactive?, limit?, cursor? }) // items and nextCursor
 cma.assets.shareLinks.list({ targetType?, targetId?, includeInactive? }) / .get(id) / .create(input) / .revoke(id)
 cma.assets.zips.create({ assetIds, name? } | { collectionId, name? }) / .get(id) / .list()
 cma.assets.renditions.list() / .get(name) / .create({ name, width?, height?, fit?, format?, quality? })
