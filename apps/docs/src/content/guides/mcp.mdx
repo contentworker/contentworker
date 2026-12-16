@@ -61,6 +61,16 @@ for resolved values, or omit it for all translations. To browse the trash, call
 `entries_query` with `trashed: true`. Pass `nextCursor` back as `cursor` and keep
 the same filters and order on each page.
 
+Use `entries_bulk_create` with `content:write` to create up to 1,000 drafts.
+Each element of `items` takes a `contentTypeApiId` and locale-keyed `fields`.
+A denied write stops the whole request before anything is saved. After that check,
+inspect each result for a new ID or an error with the item’s zero-based index, such as `#0`.
+
+With `preview:read`, pass an entry `id` to `entries_reverse_references` to see which
+published entries and fields link to it. With `search:read`, `content_embedding`
+returns the vector for the entry’s readable text. It accepts `locale`, as do
+`content_related` and `content_duplicates`.
+
 With a Delivery key, use `delivered_routes_list` to discover published URL patterns.
 Pass a Delivery query string such as `content_type=article&locale=de&limit=10` to
 `delivered_entries_list` in `query`. Fetch one published entry with `delivered_entry_get`.

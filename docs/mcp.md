@@ -96,6 +96,16 @@ on `entries_query` to page through the trash with the same filters and ordering.
 `entries_suggest` limits results after checking type grants. An empty search returns
 recently updated entries, using the entry ID when the display field is hidden.
 
+Use `entries_bulk_create` with `content:write` to create up to 1,000 drafts.
+Each element of `items` takes a `contentTypeApiId` and locale-keyed `fields`.
+A denied write stops the whole request before anything is saved. After that check,
+inspect each result for a new ID or an error with the item’s zero-based index, such as `#0`.
+
+With `preview:read`, pass an entry `id` to `entries_reverse_references` to see which
+published entries and fields link to it. With `search:read`, `content_embedding`
+returns the vector for the entry’s readable text. It accepts `locale`, as do
+`content_related` and `content_duplicates`.
+
 Delivery readers can page through sitemap JSON with `delivered_sitemap_list` or get crawler XML with `delivered_sitemap_xml`. XML requires the site’s `base`. Pass an index’s `page` token to read a child file.
 
 Delivery readers can list enabled redirects with `delivered_redirects_list` and match a path and locale with `delivered_redirect_resolve`.

@@ -110,6 +110,26 @@ describe('OpenAPI spec + docs UI', () => {
     expect(Object.keys(properties)).toContain('fields');
   });
 
+  it('documents bulk draft creation, reverse links and embeddings', async () => {
+    const spec = (await (await makeApp().request('/openapi.json')).json()) as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    const base = '/spaces/{space}/environments/{env}';
+    const response = (field: string) => ({
+      content: { 'application/json': { schema: { properties: { [field]: { type: 'array' } } } } },
+    });
+    expect(spec.paths[`${base}/bulk/entries`]?.post).toMatchObject({
+      requestBody: response('items'),
+      responses: { 201: response('results') },
+    });
+    expect(spec.paths[`${base}/entries/{id}/reverse-references`]?.get).toMatchObject({
+      responses: { 200: response('items') },
+    });
+    expect(spec.paths[`${base}/entries/{id}/embedding`]?.get).toMatchObject({
+      responses: { 200: response('vector') },
+    });
+  });
+
   it('describes the XML sitemap response and its required site base', async () => {
     const spec = (await (await makeApp().request('/openapi.json')).json()) as {
       paths: Record<

@@ -12,7 +12,7 @@ import {
   startBulkJob,
   startSetFieldsJob,
 } from '@contentworker/application';
-import { assertWritableFields, authorizeContent, SCOPES } from '@contentworker/domain';
+import { SCOPES } from '@contentworker/domain';
 import { type Context, Hono } from 'hono';
 import { type AuthDeps, type AuthVars, requireScope } from '../../auth';
 import { doc } from '../../docs/openapi';
@@ -32,22 +32,24 @@ export function bulkRoutes(deps: AuthDeps): Hono<AuthVars> {
   const app = new Hono<AuthVars>();
 
   // --- bulk operations ---------------------------------------------------
-  app.post(`${BASE}/bulk/entries`, requireScope(SCOPES.contentWrite), async (c) => {
-    const body = await parseBody(c, bulkEntriesBody);
-    const principal = c.get('principal');
-    for (const item of body.items ?? []) {
-      authorizeContent(principal, 'write', item.contentTypeApiId);
-      assertWritableFields(principal, item.contentTypeApiId, item.fields ?? {});
-    }
-    return c.json(
-      await bulkCreateEntries(
-        actingCtx(ctx, c),
-        scopeOf(c),
-        (body.items ?? []) as Parameters<typeof bulkCreateEntries>[2],
-      ),
-      201,
-    );
-  });
+  app.post(
+    `${BASE}/bulk/entries`,
+    doc('Entries', 'Create draft entries in bulk', {
+      body: bulkEntriesBody,
+      ok: bulkDocs.createdDrafts,
+      status: 201,
+      description:
+        'Checks every item’s permissions before writing. Creation and validation then run independently for each draft. Failed items use # followed by the zero-based request index.',
+    }),
+    requireScope(SCOPES.contentWrite),
+    async (c) => {
+      const body = await parseBody(c, bulkEntriesBody);
+      return c.json(
+        await bulkCreateEntries(actingCtx(ctx, c), scopeOf(c), body.items, c.get('principal')),
+        201,
+      );
+    },
+  );
   app.post(`${BASE}/bulk/entries/publish`, requireScope(SCOPES.contentPublish), async (c) => {
     const body = await parseBody(c, idsBody);
     for (const id of body.ids ?? []) await guardEntry(c, id, 'publish');

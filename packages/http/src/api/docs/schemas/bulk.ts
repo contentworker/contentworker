@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+export const createdDrafts = z.object({
+  action: z.literal('create'),
+  total: z.int(),
+  succeeded: z.int(),
+  failed: z.int(),
+  results: z.array(z.object({ id: z.string(), ok: z.boolean(), error: z.string().optional() })),
+});
+
 /** A bulk field edit job as it starts (follow it at GET /bulk/jobs/{id}). */
 export const setFieldsJob = z.looseObject({
   id: z.string(),

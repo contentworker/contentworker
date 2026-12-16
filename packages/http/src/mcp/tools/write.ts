@@ -1,5 +1,6 @@
 import {
   authorizeBulkJob,
+  bulkCreateEntries,
   cloneContentType,
   contentTypeDependents,
   createContentType,
@@ -33,6 +34,7 @@ import {
 } from '@contentworker/domain';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { bulkEntriesBody } from '../../api/validation';
 import {
   entryFields,
   fieldSchema,
@@ -301,6 +303,20 @@ export function registerWriteTools(server: McpServer, t: ToolContext): void {
       return ok(
         await setContentTypePreview(ctx, principal, scopeOf(args), args.apiId, args.urlTemplate),
       );
+    },
+  );
+
+  server.registerTool(
+    'entries_bulk_create',
+    {
+      description:
+        'Create up to 1,000 draft entries. Each item takes contentTypeApiId and locale-keyed fields. Returns per-item IDs or errors. All grants are checked before writing.',
+      inputSchema: toolSchema('entries_bulk_create', () => bulkEntriesBody.extend(scopeArgs)),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentWrite, scope);
+      return ok(await bulkCreateEntries(ctx, scope, args.items, principal));
     },
   );
 

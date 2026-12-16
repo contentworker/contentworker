@@ -2,6 +2,7 @@ import {
   AGENT_WORKFLOWS,
   ASSET_BULK_ACTION_NAMES,
   BULK_JOB_MAX_ITEMS,
+  BULK_LIMIT,
   ENTRY_TRASH_MAX_ITEMS,
   MAX_ASSET_BULK_TAGS,
   MAX_ASSET_MOVE,
@@ -914,7 +915,12 @@ export const appExtensionBody = z.object({
   fieldTypes: z.array(z.string().max(64)).max(64).optional(),
   active: z.boolean().optional(),
 });
-export const bulkEntriesBody = z.object({ items: z.array(createEntryBody).max(1000).optional() });
+export const bulkEntriesBody = z.object({
+  items: z
+    .array(createEntryBody.extend({ fields: zFieldValues.default({}) }))
+    .min(1)
+    .max(BULK_LIMIT),
+});
 export const idsBody = z.object({ ids: zIdList.optional() });
 // Durable bulk jobs accept far larger id sets than the synchronous bulk
 // routes (the practical ceiling is the request body limit, then chunked

@@ -135,10 +135,15 @@ export function trashRoutes(deps: AuthDeps): Hono<AuthVars> {
   );
 
   // "What links here": entries/assets that reference this entry.
-  app.get(`${BASE}/entries/:id/reverse-references`, requireScope(SCOPES.previewRead), async (c) => {
-    await authorizeEntryRead(c, c.req.param('id'));
-    return c.json({ items: await getReverseReferences(ctx, scopeOf(c), c.req.param('id')) });
-  });
+  app.get(
+    `${BASE}/entries/:id/reverse-references`,
+    doc('Entries', 'List published links to an entry', { ok: entryDocs.reverseReferences }),
+    requireScope(SCOPES.previewRead),
+    async (c) => {
+      await authorizeEntryRead(c, c.req.param('id'));
+      return c.json({ items: await getReverseReferences(ctx, scopeOf(c), c.req.param('id')) });
+    },
+  );
   app.put(
     `${BASE}/entries/:id`,
     doc('Entries', 'Save a new draft version', { body: updateEntryBody, ok: entryDocs.entry }),
