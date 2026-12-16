@@ -48,6 +48,17 @@ describe('applying redirects in front of a site', () => {
     expect(applyRedirects(new Request('https://site.test/kept'), [r('/old', '/new')])).toBeNull();
   });
 
+  it('retries after the first request fails to load redirects', async () => {
+    const source = vi
+      .fn(async () => [r('/before', '/after')])
+      .mockRejectedValueOnce(new Error('delivery down'));
+    const handle = createRedirectHandler(source);
+    const request = new Request('https://site.test/before');
+    await expect(handle(request)).rejects.toThrow('delivery down');
+    expect((await handle(request))?.headers.get('location')).toBe('https://site.test/after');
+    expect(source).toHaveBeenCalledTimes(2);
+  });
+
   it('fetches the set once, refreshes it after the TTL and keeps it when a refresh fails', async () => {
     vi.useFakeTimers();
     try {

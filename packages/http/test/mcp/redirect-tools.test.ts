@@ -106,6 +106,40 @@ describe('redirect tools (MCP), on the HTTP routes’ use-cases', () => {
     });
   });
 
+  it('serves enabled rules and path matches to a Delivery-only token', async () => {
+    const { deps } = await setup();
+    const write = await connect(deps, manager);
+    const rule = (
+      await write('redirects_create', {
+        source: '/old/[slug]',
+        destination: '/new/[slug]',
+        status: 308,
+        locale: 'en-US',
+        note: 'internal note',
+      })
+    ).body as { redirect: { id: string } };
+    await write('redirects_create', { source: '/off', destination: '/hidden', enabled: false });
+    const read = await connect(deps, {
+      spaceId: SPACE,
+      kind: 'cda',
+      scopes: [SCOPES.deliveryRead],
+    });
+    const delivered = {
+      id: rule.redirect.id,
+      source: '/old/[slug]',
+      destination: '/new/[slug]',
+      status: 308,
+      locale: 'en-US',
+    };
+    expect((await read('delivered_redirects_list')).body).toEqual({ items: [delivered], total: 1 });
+    expect(
+      (await read('delivered_redirect_resolve', { path: '/old/story?q=1', locale: 'en-US' })).body,
+    ).toEqual({ redirect: delivered, location: '/new/story?q=1', status: 308 });
+    for (const path of ['/off', '/old/story']) {
+      expect((await read('delivered_redirect_resolve', { path })).isError).toBe(true);
+    }
+  });
+
   it('refuses a loop as the route does', async () => {
     const { deps } = await setup();
     const call = await connect(deps, admin);

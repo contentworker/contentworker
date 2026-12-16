@@ -189,16 +189,23 @@ describe('share links over HTTP', () => {
       targetId: a.id,
       expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     };
-    const first = await json<{ id: string }>(await send(h, 'POST', '/share-links', input));
-    const second = await json<{ id: string }>(await send(h, 'POST', '/share-links', input));
+    const first = await json<{ id: string; createdAt: string }>(
+      await send(h, 'POST', '/share-links', input),
+    );
+    const second = await json<{ id: string; createdAt: string }>(
+      await send(h, 'POST', '/share-links', input),
+    );
+    const ordered = [first, second].sort(
+      (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+    );
     const page = await json<{ items: { id: string }[]; nextCursor: string }>(
       await send(h, 'GET', '/share-links?limit=1'),
     );
-    expect(page.items.map((link) => link.id)).toEqual([second.id]);
+    expect(page.items.map((link) => link.id)).toEqual([ordered[0]?.id]);
     const last = await json<{ items: { id: string }[]; nextCursor?: string }>(
       await send(h, 'GET', `/share-links?limit=1&cursor=${encodeURIComponent(page.nextCursor)}`),
     );
-    expect(last.items.map((link) => link.id)).toEqual([first.id]);
+    expect(last.items.map((link) => link.id)).toEqual([ordered[1]?.id]);
     expect(last.nextCursor).toBeUndefined();
   });
 

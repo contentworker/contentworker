@@ -19,7 +19,8 @@ function in front of it) answers the request. Each environment has its own set, 
 ## Manage redirects in the admin
 
 Open **Settings → Workspace → Redirects**. The list searches source, destination and note, and each
-row has a switch to turn the redirect off without deleting it. **Add redirect** and the edit action
+page has up to 100 rules. Use **Next page** or **Previous page** to browse them. Each row
+has a switch to turn the redirect off without deleting it. **Add redirect** and the edit action
 open a dialog:
 
 | Field       | Meaning                                                                                              |
@@ -117,7 +118,7 @@ JSON is an array of the same fields:
 ```
 
 Over the API, `POST …/redirects/import` takes `{ "format": "csv" | "json", "data": …, "dryRun": true }`
-and `GET …/redirects/export` returns the set as CSV in the same columns, ready to import again.
+and `GET …/redirects/export` returns the set as CSV in the same columns, ready to import again. For more than 1,000 rows, split the CSV into batches and include the header in each.
 
 ## Read redirects from Delivery
 
@@ -126,7 +127,7 @@ and `GET …/redirects/export` returns the set as CSV in the same columns, ready
 | `GET /delivery/{space}/{env}/redirects`         | `{ items, total }`: the enabled redirects, each `id`, `source`, `destination`, `status`, optional `locale` |
 | `GET /delivery/{space}/{env}/redirects/resolve` | `?path=&locale=` returns `{ redirect, status, location }`, or `404`      |
 
-Both are cached like other Delivery reads and purged when the set changes. To redirect every
+Both are cached like other Delivery reads and invalidated when the set changes. To redirect every
 request, fetch the set once and match locally rather than calling `resolve` per request.
 
 ## Apply redirects at the edge
@@ -159,16 +160,18 @@ export default {
 ```
 
 The handler fetches the set on the first request and keeps it for `ttlMs` (60 seconds by default).
-While it refreshes, the last set keeps answering, and if a refresh fails it keeps the last set, so a
-Delivery outage never takes your redirects with it. `locale` is optional; give it a function that
+If the first fetch fails, the handler rejects and the next request tries again. Once it has a set,
+it keeps using that set during a refresh, including when the refresh fails. `locale` is optional; give it a function that
 returns the request's locale. For a single check, `applyRedirects(request, redirects, { locale })`
 does the same without a cache, and `createRedirectMatcher(set).match(path, locale)` returns the
 match without building a `Response`.
 
 ## Agents
 
-The MCP server has `redirects_list`, `redirects_get`, `redirects_create`, `redirects_update`,
-`redirects_delete`, `redirects_import`, `redirects_resolve`, `redirects_analyze` and
+Delivery tokens can list enabled rules with `delivered_redirects_list` and resolve a path and optional locale with `delivered_redirect_resolve`. A missing match returns a not-found error.
+
+The management tools include `redirects_list`, `redirects_get`, `redirects_create`, `redirects_update`,
+`redirects_delete`, `redirects_import`, `redirects_export` (CSV), `redirects_resolve`, `redirects_analyze` and
 `redirects_collapse_chains`. See [MCP server](/guides/mcp/).
 
 ## Next steps

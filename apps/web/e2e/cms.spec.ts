@@ -2229,6 +2229,53 @@ for (const { path, resource, endpoint, tab, empty } of editorialLists) {
   });
 }
 
+test('redirect list recovers, browses more rules and searches for analysis', async ({ page }) => {
+  let status = 403;
+  const item = (id: string) => ({
+    id,
+    source: '/' + id,
+    destination: '/new',
+    status: 301,
+    enabled: true,
+    origin: 'manual',
+  });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**${MGMT}/redirects?*`, async (route) => {
+    await pending;
+    const query = new URL(route.request().url()).searchParams;
+    const json = query.has('q')
+      ? { items: query.get('q') === 'analysis' ? [item('analysis')] : [] }
+      : query.get('cursor') === 'next'
+        ? { items: [item('later')] }
+        : { items: [item('first')], nextCursor: 'next' };
+    await route.fulfill({
+      status,
+      json: status === 200 ? json : { error: { message: 'Read failed' } },
+    });
+  });
+  await openCms(page, '/settings/redirects');
+  await expect(page.getByText('Loading redirects…')).toBeVisible();
+  release();
+  await expect(page.getByText('Your role can’t view redirects in this space.')).toBeVisible();
+  status = 503;
+  await openCms(page, '/settings/redirects');
+  await expect(page.getByText('Couldn’t load redirects')).toBeVisible();
+  status = 200;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('/first', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(page.getByText('/later', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Previous page' }).click();
+  await expect(page.getByText('/first', { exact: true })).toBeVisible();
+  await page.getByLabel('Search redirects').fill('analysis');
+  await expect(page.getByText('/analysis', { exact: true })).toBeVisible();
+  await page.getByLabel('Search redirects').fill('missing');
+  await expect(page.getByText('No redirects match “missing”.')).toBeVisible();
+});
+
 test('menu list distinguishes pending, forbidden, failed and empty reads', async ({ page }) => {
   let status = 403;
   let release!: () => void;
