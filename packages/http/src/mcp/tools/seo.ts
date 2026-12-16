@@ -1,4 +1,5 @@
 import {
+  deliveredSitemapFile,
   getContentType,
   getPreviewEntry,
   listDeliveredSitemap,
@@ -15,6 +16,7 @@ import {
 } from '@contentworker/domain';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { renderSitemapXml, sitemapBase } from '../../api/sitemap-xml';
 import { entrySeoShape } from '../../api/validation';
 import { ok, scopeArgs, scopeOf, type ToolContext, toolSchema } from './shared';
 
@@ -57,35 +59,61 @@ export function registerSeoTools(server: McpServer, t: ToolContext): void {
     },
   );
 
+  const pageSchema = toolSchema('sitemap_list', () =>
+    z.object({
+      from: z.string().optional().describe('next from the previous page'),
+      limit: z.number().int().min(1).max(MAX_SITEMAP_PAGE).optional(),
+      base: z.string().optional().describe('The site URL for checking absolute canonical URLs'),
+      ...scopeArgs,
+    }),
+  );
+  const pageTool = {
+    description:
+      'List published sitemap entries with their paths per locale and lastmod. Pass next as from to continue.',
+    inputSchema: pageSchema,
+    annotations: { readOnlyHint: true },
+  };
+  const readPage = async (args: z.infer<typeof pageSchema>) =>
+    ok(
+      await listDeliveredSitemap(
+        ctx,
+        scopeOf(args),
+        { from: args.from, limit: args.limit },
+        { principal, ...(args.base !== undefined ? { site: sitemapBase(args.base) } : {}) },
+      ),
+    );
+
+  server.registerTool('sitemap_list', pageTool, async (args) => {
+    guard(SCOPES.previewRead, scopeOf(args));
+    return readPage(args);
+  });
+  server.registerTool('delivered_sitemap_list', pageTool, async (args) => {
+    guard(SCOPES.deliveryRead, scopeOf(args));
+    return readPage(args);
+  });
   server.registerTool(
-    'sitemap_list',
+    'delivered_sitemap_xml',
     {
       description:
-        'A page of the sitemap Delivery serves: published entries of every published content ' +
-        'type with a URL pattern, each with its paths per locale and lastmod; noindex pages and ' +
-        'pages canonical elsewhere are left out. Pass `next` as `from` for the following page.',
-      inputSchema: toolSchema('sitemap_list', () =>
+        'Read the crawler XML sitemap or index for a site. Pass a page token from that index to read an individual file.',
+      inputSchema: toolSchema('delivered_sitemap_xml', () =>
         z.object({
-          from: z.string().optional().describe('next from the previous page'),
-          limit: z.number().int().min(1).max(MAX_SITEMAP_PAGE).optional(),
+          base: z.string(),
+          page: z.string().optional(),
           ...scopeArgs,
         }),
       ),
       annotations: { readOnlyHint: true },
     },
     async (args) => {
-      guard(SCOPES.previewRead, scopeOf(args));
-      return ok(
-        await listDeliveredSitemap(
-          ctx,
-          scopeOf(args),
-          {
-            ...(args.from ? { from: args.from } : {}),
-            ...(args.limit !== undefined ? { limit: args.limit } : {}),
-          },
-          { principal },
-        ),
-      );
+      const scope = scopeOf(args);
+      guard(SCOPES.deliveryRead, scope);
+      const site = sitemapBase(args.base);
+      const file = await deliveredSitemapFile(ctx, scope, args.page || undefined, {
+        principal,
+        site,
+      });
+      return { content: [{ type: 'text', text: renderSitemapXml(file, site.base) }] };
     },
   );
 }

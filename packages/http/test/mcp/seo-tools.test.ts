@@ -120,6 +120,40 @@ describe('SEO tools (MCP), on the HTTP routes’ use-cases', () => {
     expect(await listed()).toHaveLength(1);
   });
 
+  it('reads scoped JSON and XML sitemaps with a Delivery-only token', async () => {
+    const { deps, ctx, id } = await setup();
+    const read = await connect(deps, {
+      spaceId: SPACE,
+      kind: 'cda',
+      scopes: [SCOPES.deliveryRead],
+    });
+    const base = 'https://site.example/docs';
+    expect((await read('delivered_sitemap_list', { base, limit: 1 })).body).toMatchObject({
+      items: [{ entryId: id, urls: [{ path: '/blog/hello' }] }],
+      next: null,
+    });
+    const xml = await read('delivered_sitemap_xml', { base });
+    expect(xml.text).toContain('<loc>https://site.example/docs/blog/hello</loc>');
+    expect((await read('delivered_sitemap_xml', { base: '/docs' })).isError).toBe(true);
+    const restricted = await connect(deps, {
+      spaceId: SPACE,
+      kind: 'cda',
+      scopes: [SCOPES.deliveryRead],
+      contentGrants: [{ contentTypeApiId: 'unrelated', actions: ['read'] }],
+    });
+    expect((await restricted('delivered_sitemap_list')).body).toEqual({ items: [], next: null });
+    expect((await restricted('delivered_sitemap_xml', { base })).text).not.toContain('<loc>');
+    const edit = await connect(deps, admin);
+    await edit('entries_set_seo', { id, canonicalUrl: 'https://other.example/blog/hello' });
+    await publishEntry(ctx, scope, id);
+    expect((await read('delivered_sitemap_list', { base })).body).toEqual({
+      items: [],
+      next: null,
+    });
+    expect((await edit('sitemap_list', { base })).body).toEqual({ items: [], next: null });
+    expect((await read('delivered_sitemap_xml', { base })).text).not.toContain('<loc>');
+  });
+
   it('reports a bad value by its path, as the route does', async () => {
     const { deps, id } = await setup();
     const call = await connect(deps, admin);

@@ -118,7 +118,9 @@ with a URL pattern, by entry id, each with its paths:
   field gets that type's entries without the noindex and canonical exclusions, since which entries
   drop out would reveal what the field holds.
 
-The SDK reads it with `client.sitemap({ from, limit, base })`.
+The SDK reads it with `client.sitemap({ from, limit, base })`. A Delivery token can use
+`delivered_sitemap_list` for the same JSON page and `delivered_sitemap_xml` for the crawler file.
+The management route and `sitemap_list` also accept `base` to check absolute canonical URLs.
 
 ## Serve sitemap.xml to crawlers
 
@@ -135,21 +137,23 @@ with your key, passing the query string through:
 export async function sitemap(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const upstream = new URL(`https://cdn.cms.example.com/delivery/site/main/sitemap.xml`);
-  upstream.searchParams.set('base', url.origin);
+  upstream.searchParams.set('base', new URL('.', url).href);
   const page = url.searchParams.get('page');
   if (page) upstream.searchParams.set('page', page);
   const res = await fetch(upstream, { headers: { Authorization: `Bearer ${env.CDA_TOKEN}` } });
   return new Response(res.body, {
     status: res.status,
-    headers: { 'content-type': 'application/xml; charset=utf-8' },
+    headers: { 'content-type': res.headers.get('content-type') ?? 'application/octet-stream' },
   });
 }
 ```
 
-A sitemap file holds at most 50,000 URLs. Past that, `sitemap.xml` answers a **sitemap index**
-whose entries are `<base>/sitemap.xml?page=<token>`, each naming a range of entries (so one
-published after the index was read still lands in a page), and each of those answers one page: the proxy
-above serves them by passing `page` through. Point `robots.txt` at your `/sitemap.xml`.
+Delivery groups up to 5,000 published entries per file, with a smaller group for sites with more
+than ten locales to keep each file within 50,000 URLs. It chooses the groups before applying
+noindex and canonical exclusions, so even a site with fewer than 50,000 listed URLs can get an index.
+Each index URL looks like `<base>/sitemap.xml?page=<token>` and covers a range of entry IDs.
+If new publications make an old range too large, its request returns 409. Fetch the index again
+for the current ranges. Point `robots.txt` at your `/sitemap.xml`.
 
 ## Caching
 

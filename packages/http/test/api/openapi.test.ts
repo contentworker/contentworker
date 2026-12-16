@@ -110,6 +110,22 @@ describe('OpenAPI spec + docs UI', () => {
     expect(Object.keys(properties)).toContain('fields');
   });
 
+  it('describes the XML sitemap response and its required site base', async () => {
+    const spec = (await (await makeApp().request('/openapi.json')).json()) as {
+      paths: Record<
+        string,
+        { get: { responses: Record<string, { content: unknown }>; parameters: unknown[] } }
+      >;
+    };
+    const operation = spec.paths['/delivery/{space}/{env}/sitemap.xml']!.get;
+    expect(operation.responses['200']?.content).toMatchObject({
+      'application/xml': { schema: { type: 'string' } },
+    });
+    expect(operation.parameters).toContainEqual(
+      expect.objectContaining({ name: 'base', required: true }),
+    );
+  });
+
   it('describes a body as what the caller sends, not what the handler receives', async () => {
     const app = makeApp();
     const spec = (await (await app.request('/openapi.json')).json()) as {

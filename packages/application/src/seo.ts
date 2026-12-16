@@ -1,4 +1,5 @@
 import {
+  ConflictError,
   type ContentType,
   canAccessContentType,
   deniedFieldsFor,
@@ -277,7 +278,14 @@ export async function deliveredSitemapFile(
     // A range may have grown since the index was read: take all of it the file can hold.
     const range = parsePageToken(page);
     const limit = Math.max(size, Math.floor(SITEMAP_MAX_URLS / locales));
-    const { sitemap } = await plan.reads.read(scope, { sitemap: { ...query, ...range, limit } });
+    const { sitemap } = await plan.reads.read(scope, {
+      sitemap: { ...query, ...range, limit: limit + 1 },
+    });
+    if (sitemap && sitemap.items.length > limit) {
+      throw new ConflictError(
+        'This sitemap range has grown beyond one file. Fetch the sitemap index again.',
+      );
+    }
     return { kind: 'urlset', items: toEntries(plan, sitemap ?? { items: [] }, opts.site) };
   }
   // The first page and the page boundaries in one round trip: a small space is served from it.

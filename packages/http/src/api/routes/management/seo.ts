@@ -19,6 +19,7 @@ import { type AuthDeps, type AuthVars, requireScope } from '../../auth';
 import { doc } from '../../docs/openapi';
 import * as entryDocs from '../../docs/schemas/entries';
 import * as seoDocs from '../../docs/schemas/seo';
+import { sitemapBase } from '../../sitemap-xml';
 import { entrySeoBody, parseBody } from '../../validation';
 import { actingCtx, BASE, scopeOf } from './shared';
 
@@ -71,12 +72,14 @@ export function seoRoutes(deps: AuthDeps): Hono<AuthVars> {
         'type with a URL pattern, each with its paths, noindex pages and pages canonical ' +
         'elsewhere left out. Page with `next`.',
       query: {
+        base: 'Site URL for checking absolute canonical URLs',
         from: 'next from the previous page',
         limit: `Entries per page, 1..${MAX_SITEMAP_PAGE} (default 1000)`,
       },
     }),
     requireScope(SCOPES.previewRead),
     async (c) => {
+      const base = c.req.query('base');
       const from = c.req.query('from');
       const limit = clampCount(c.req.query('limit'), MAX_SITEMAP_PAGE, { min: 1 });
       return c.json(
@@ -84,7 +87,10 @@ export function seoRoutes(deps: AuthDeps): Hono<AuthVars> {
           ctx,
           scopeOf(c),
           { ...(from ? { from } : {}), ...(limit !== undefined ? { limit } : {}) },
-          { principal: c.get('principal') },
+          {
+            principal: c.get('principal'),
+            ...(base !== undefined ? { site: sitemapBase(base) } : {}),
+          },
         ),
       );
     },
