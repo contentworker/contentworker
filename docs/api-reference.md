@@ -961,12 +961,12 @@ caller can't read. A run never exposes its starter's resolved principal, only `s
 | ------ | --------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `…/taxonomy/schemes`              | `preview:read`   | List concept schemes                                                                                                            |
 | POST   | `…/taxonomy/schemes`              | `content:manage` | Create scheme                                                                                                                   |
-| DELETE | `…/taxonomy/schemes/:id`          | `content:manage` | Delete scheme                                                                                                                   |
+| DELETE | `…/taxonomy/schemes/:id`          | `content:manage` | Delete an empty scheme                                                                                                          |
 | GET    | `…/taxonomy/concepts`             | `preview:read`   | List concepts (`?scheme`), each with `usage: { count, byContentType }`                                                          |
 | POST   | `…/taxonomy/concepts`             | `content:manage` | Create concept: `{ schemeId, prefLabel, broaderId?, slug?, description?, labels? }`                                             |
 | PATCH  | `…/taxonomy/concepts/:id`         | `content:manage` | Change `prefLabel`, `slug`, `description`, `labels`; only the keys sent                                                         |
-| PUT    | `…/taxonomy/concepts/:id/broader` | `content:manage` | Set broader concept                                                                                                             |
-| DELETE | `…/taxonomy/concepts/:id`         | `content:manage` | Delete concept (and its usage counts)                                                                                           |
+| PUT    | `…/taxonomy/concepts/:id/broader` | `content:manage` | Choose a parent in the same scheme or send `broaderId: null` for the top level                                                  |
+| DELETE | `…/taxonomy/concepts/:id`         | `content:manage` | Delete a concept with no children and its usage counts                                                                          |
 | GET    | `…/taxonomy/tags`                 | `preview:read`   | List tags, each with `usage: { count, byContentType }`                                                                          |
 | POST   | `…/taxonomy/tags`                 | `content:manage` | Create tag: `{ name, slug?, description?, labels? }` (`apply-tags` and an applied suggestion also add tags, on `content:write`) |
 | PATCH  | `…/taxonomy/tags/:id`             | `content:manage` | Change `name`, `slug`, `description`, `labels`; only the keys sent                                                              |

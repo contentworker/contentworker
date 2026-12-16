@@ -7,10 +7,13 @@ import {
   deleteTag,
   getDeliveredConcept,
   getDeliveredTag,
+  getEntryMetadata,
   listConceptsWithUsage,
+  listSchemes,
   listTagsWithUsage,
   repairTaxonomy,
   scheduleAction,
+  setConceptBroader,
   setEntryMetadata,
   updateConcept,
   updateTag,
@@ -131,6 +134,20 @@ export function registerTaxonomyTools(server: McpServer, t: ToolContext): void {
   );
 
   server.registerTool(
+    'taxonomy_list_schemes',
+    {
+      description: 'List the concept schemes in this environment.',
+      inputSchema: toolSchema('taxonomy_list_schemes', () => z.object({ ...scopeArgs })),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.previewRead, scope);
+      return ok(await listSchemes(ctx, scope));
+    },
+  );
+
+  server.registerTool(
     'taxonomy_create_scheme',
     {
       description: 'Create a concept scheme (a controlled vocabulary).',
@@ -214,6 +231,22 @@ export function registerTaxonomyTools(server: McpServer, t: ToolContext): void {
   );
 
   server.registerTool(
+    'taxonomy_set_concept_broader',
+    {
+      description:
+        'Move a concept under another in the same scheme. Pass null to move it to the top level.',
+      inputSchema: toolSchema('taxonomy_set_concept_broader', () =>
+        z.object({ id: z.string().min(1), broaderId: z.string().min(1).nullable(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.contentManage, scope);
+      return ok(await setConceptBroader(ctx, scope, args.id, args.broaderId));
+    },
+  );
+
+  server.registerTool(
     'taxonomy_update_concept',
     {
       description:
@@ -246,6 +279,24 @@ export function registerTaxonomyTools(server: McpServer, t: ToolContext): void {
     async (args) => {
       guard(SCOPES.contentManage, scopeOf(args));
       return ok(await repairTaxonomy(ctx, scopeOf(args)));
+    },
+  );
+
+  server.registerTool(
+    'entries_get_metadata',
+    {
+      description:
+        'Read the current tag and concept IDs of an entry, including unpublished changes.',
+      inputSchema: toolSchema('entries_get_metadata', () =>
+        z.object({ entryId: z.string().min(1), ...scopeArgs }),
+      ),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.previewRead, scope);
+      await t.authorizeEntryRead(scope, args.entryId);
+      return ok((await getEntryMetadata(ctx, scope, args.entryId)) ?? { tags: [], concepts: [] });
     },
   );
 
@@ -312,7 +363,7 @@ export function registerTaxonomyTools(server: McpServer, t: ToolContext): void {
   server.registerTool(
     'taxonomy_delete_scheme',
     {
-      description: 'Delete a taxonomy scheme.',
+      description: 'Delete an empty taxonomy scheme.',
       inputSchema: toolSchema('taxonomy_delete_scheme', () =>
         z.object({ id: z.string(), ...scopeArgs }),
       ),
@@ -328,7 +379,7 @@ export function registerTaxonomyTools(server: McpServer, t: ToolContext): void {
   server.registerTool(
     'taxonomy_delete_concept',
     {
-      description: 'Delete a taxonomy concept.',
+      description: 'Delete a concept after moving or deleting its narrower concepts.',
       inputSchema: toolSchema('taxonomy_delete_concept', () =>
         z.object({ id: z.string(), ...scopeArgs }),
       ),

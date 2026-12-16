@@ -40,6 +40,9 @@ export const listSchemes = (ctx: AppContext, scope: Scope): Promise<ConceptSchem
 export async function deleteScheme(ctx: AppContext, scope: Scope, id: string): Promise<void> {
   if (!(await ctx.store.taxonomy.getScheme(scope, id)))
     throw new NotFoundError('ConceptScheme', id);
+  if ((await ctx.store.taxonomy.listConcepts(scope, id)).length) {
+    throw new InvalidStateError('Delete the concepts in this scheme before deleting the scheme');
+  }
   await ctx.store.taxonomy.deleteScheme(scope, id);
 }
 
@@ -185,6 +188,20 @@ async function announce(
 
 // --- concepts -------------------------------------------------------------
 
+async function checkParent(
+  ctx: AppContext,
+  scope: Scope,
+  schemeId: string,
+  broaderId: string | null,
+) {
+  if (broaderId === null) return;
+  const parent = await ctx.store.taxonomy.getConcept(scope, broaderId);
+  if (!parent) throw new NotFoundError('Concept', broaderId);
+  if (parent.schemeId !== schemeId) {
+    throw new InvalidStateError('Choose a broader concept in the same scheme');
+  }
+}
+
 export async function createConcept(
   ctx: AppContext,
   scope: Scope,
@@ -195,9 +212,7 @@ export async function createConcept(
     throw new NotFoundError('ConceptScheme', input.schemeId);
   }
   const broaderId = input.broaderId ?? null;
-  if (broaderId && !(await ctx.store.taxonomy.getConcept(scope, broaderId))) {
-    throw new NotFoundError('Concept', broaderId);
-  }
+  await checkParent(ctx, scope, input.schemeId, broaderId);
   const { label, labels } = await splitLabels(
     ctx,
     scope,
@@ -296,9 +311,7 @@ export async function setConceptBroader(
 ): Promise<Concept> {
   const concept = await ctx.store.taxonomy.getConcept(scope, id);
   if (!concept) throw new NotFoundError('Concept', id);
-  if (broaderId && !(await ctx.store.taxonomy.getConcept(scope, broaderId))) {
-    throw new NotFoundError('Concept', broaderId);
-  }
+  await checkParent(ctx, scope, concept.schemeId, broaderId);
   const all = await ctx.store.taxonomy.listConcepts(scope);
   const parentOf = (cid: string) => all.find((c) => c.id === cid)?.broaderId ?? null;
   if (!isAcyclicBroader(id, broaderId, parentOf)) {
@@ -309,6 +322,11 @@ export async function setConceptBroader(
 
 export async function deleteConcept(ctx: AppContext, scope: Scope, id: string): Promise<void> {
   if (!(await ctx.store.taxonomy.getConcept(scope, id))) throw new NotFoundError('Concept', id);
+  if ((await ctx.store.taxonomy.listConcepts(scope)).some((c) => c.broaderId === id)) {
+    throw new InvalidStateError(
+      'Move or delete the narrower concepts before deleting this concept',
+    );
+  }
   await ctx.store.withTransaction(async (tx) => {
     await tx.taxonomy.deleteConcept(scope, id);
     await announce(ctx, tx, scope, 'concept', id);

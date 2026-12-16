@@ -21,7 +21,7 @@ import {
 } from '@contentworker/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@contentworker/ui/tabs';
 import { Hash, Pencil, Tag as TagIcon, Tags, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ConfirmDialog } from '~/cms/components/ConfirmDialog';
 import { ListReadError } from '~/cms/components/ListReadError';
 import { ListLoading } from '~/cms/components/loading';
@@ -95,15 +95,17 @@ export function Taxonomy() {
 function narrowerNote(concepts: readonly Concept[], id: string): string {
   const narrower = concepts.filter((c) => c.broaderId === id).length;
   return narrower > 0
-    ? `${narrower} narrower ${narrower === 1 ? 'concept sits' : 'concepts sit'} under it. This can’t be undone.`
+    ? `${narrower} narrower ${narrower === 1 ? 'concept sits' : 'concepts sit'} under it. Move or delete them first.`
     : 'This can’t be undone.';
 }
 
 /** Orders concepts as a depth-first tree and annotates each with its depth. */
 function asTree<C extends Concept>(concepts: C[]): { concept: C; depth: number }[] {
+  const ids = new Set(concepts.map((c) => c.id));
   const byParent = new Map<string | null, C[]>();
   for (const c of concepts) {
-    const key = c.broaderId ?? null;
+    // Keep older orphaned concepts visible so an editor can move them.
+    const key = c.broaderId && ids.has(c.broaderId) ? c.broaderId : null;
     byParent.set(key, [...(byParent.get(key) ?? []), c]);
   }
   const out: { concept: C; depth: number }[] = [];
@@ -125,7 +127,7 @@ function ConceptsTab() {
   const [newScheme, setNewScheme] = useState('');
   const [label, setLabel] = useState('');
   const [broaderId, setBroaderId] = useState<string>(NONE);
-  // The scheme or concept whose delete is awaiting an inline "are you sure?".
+  const [moving, setMoving] = useState<{ id: string; parent: string } | null>(null);
   // The concept open in the editor sheet.
   const [editing, setEditing] = useState<string | null>(null);
   const { locales, defaultLocale } = useLocales();
@@ -147,19 +149,44 @@ function ConceptsTab() {
   );
   const concepts = conceptsQuery.data ?? [];
 
+  const returnFocus = useRef<string | null>(null);
+  const closeMove = (id: string) => {
+    returnFocus.current = id;
+    setMoving(null);
+  };
+  useEffect(() => {
+    if (moving || busy || !returnFocus.current) return;
+    document.getElementById(`concept-move-${returnFocus.current}`)?.focus();
+    returnFocus.current = null;
+  }, [moving, busy]);
+
+  const pickScheme = (id: string) => {
+    setPickedSchemeId(id);
+    setBroaderId(NONE);
+    setMoving(null);
+  };
+
+  const moveConcept = (id: string, parent: string) =>
+    run(async () => {
+      await client.setConceptBroader(id, parent === NONE ? null : parent);
+      await invalidate(['concepts', schemeId]);
+      closeMove(id);
+      toast.success('Concept moved');
+    });
+
   const addScheme = () =>
     run(async () => {
       const created = await client.createScheme({ name: newScheme.trim() });
       setNewScheme('');
       toast.success('Scheme created');
       await invalidate(['schemes']);
-      setPickedSchemeId(created.id);
+      pickScheme(created.id);
     });
 
   const removeScheme = async (id: string) => {
     await client.deleteScheme(id);
     toast.success('Scheme deleted');
-    setPickedSchemeId('');
+    pickScheme('');
     // Refetch schemes first: once the deleted scheme is gone from the list,
     // its concepts query is inactive, so the concepts invalidation can't
     // fire a doomed listConcepts() against the deleted scheme.
@@ -198,6 +225,7 @@ function ConceptsTab() {
 
   const removeConcept = async (id: string) => {
     await client.deleteConcept(id);
+    if (broaderId === id) setBroaderId(NONE);
     await invalidate(['concepts', schemeId]);
   };
 
@@ -207,6 +235,16 @@ function ConceptsTab() {
     );
   if (schemesQuery.isPending) return <ListLoading>Loading schemes…</ListLoading>;
   const tree = asTree(concepts);
+  const visibleIds = new Set(concepts.map((c) => c.id));
+  const moveIndex = tree.findIndex((row) => row.concept.id === moving?.id);
+  const excluded = new Set<string>();
+  if (moveIndex >= 0) {
+    const depth = tree[moveIndex]?.depth ?? 0;
+    for (const row of tree.slice(moveIndex)) {
+      if (excluded.size && row.depth <= depth) break;
+      excluded.add(row.concept.id);
+    }
+  }
 
   return (
     <div className="grid gap-4 md:grid-cols-[260px_1fr]">
@@ -242,7 +280,7 @@ function ConceptsTab() {
                     className={`flex-1 truncate rounded-lg px-2.5 py-1 text-left text-sm ${
                       s.id === schemeId ? 'current-item bg-muted font-medium' : 'hover:bg-muted/60'
                     }`}
-                    onClick={() => setPickedSchemeId(s.id)}
+                    onClick={() => pickScheme(s.id)}
                   >
                     {s.name}
                   </button>
@@ -250,7 +288,7 @@ function ConceptsTab() {
                     message={`Delete “${s.name}”?`}
                     note={
                       s.id === schemeId && concepts.length > 0
-                        ? `It holds ${concepts.length} ${concepts.length === 1 ? 'concept' : 'concepts'}. This can’t be undone.`
+                        ? `It holds ${concepts.length} ${concepts.length === 1 ? 'concept' : 'concepts'}. Delete them first.`
                         : 'This can’t be undone.'
                     }
                     confirmLabel="Delete scheme"
@@ -337,6 +375,11 @@ function ConceptsTab() {
                     >
                       <span className="min-w-0 flex-1 text-sm">
                         {concept.prefLabel}{' '}
+                        {concept.broaderId && !visibleIds.has(concept.broaderId) && (
+                          <span className="text-muted-foreground text-xs">
+                            Parent unavailable ·{' '}
+                          </span>
+                        )}
                         <span className="font-mono text-muted-foreground text-xs">
                           {concept.slug}
                         </span>
@@ -344,6 +387,30 @@ function ConceptsTab() {
                       <span className="text-muted-foreground text-xs tabular-nums">
                         {publishedCount(concept.usage.count)}
                       </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        id={`concept-move-${concept.id}`}
+                        aria-label={`Move “${concept.prefLabel}”`}
+                        aria-expanded={moving?.id === concept.id}
+                        onClick={() =>
+                          setMoving(
+                            moving?.id === concept.id
+                              ? null
+                              : {
+                                  id: concept.id,
+                                  parent:
+                                    concept.broaderId && visibleIds.has(concept.broaderId)
+                                      ? concept.broaderId
+                                      : NONE,
+                                },
+                          )
+                        }
+                        disabled={busy}
+                      >
+                        Move
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
@@ -377,6 +444,49 @@ function ConceptsTab() {
                           </Button>
                         )}
                       </ConfirmDialog>
+                      {moving?.id === concept.id && (
+                        <div className="flex w-full flex-wrap items-center gap-2">
+                          <Select
+                            disabled={busy}
+                            value={moving.parent}
+                            onValueChange={(parent) => setMoving({ id: concept.id, parent })}
+                          >
+                            <SelectTrigger
+                              className="w-[180px]"
+                              aria-label={`New parent for “${concept.prefLabel}”`}
+                            >
+                              <SelectValue placeholder="Choose a parent" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value={NONE}>Top level</SelectItem>
+                              {concepts
+                                .filter((c) => !excluded.has(c.id))
+                                .map((c) => (
+                                  <SelectItem key={c.id} value={c.id}>
+                                    {c.prefLabel}
+                                  </SelectItem>
+                                ))}
+                            </SelectContent>
+                          </Select>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={busy || moving.parent === (concept.broaderId ?? NONE)}
+                            onClick={() => moveConcept(concept.id, moving.parent)}
+                          >
+                            Move concept
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => closeMove(concept.id)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>

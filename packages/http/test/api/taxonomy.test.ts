@@ -178,6 +178,29 @@ describe('taxonomy over HTTP', () => {
     expect(await json(res)).toMatchObject({ count: 1, countsByContentType: { story: 1 } });
   });
 
+  it('moves a concept, rejects a cycle and preserves its parent until detached', async () => {
+    const { send, ctx } = await setup();
+    const base = M + '/taxonomy';
+    const scheme = await json<{ id: string }>(
+      await send('POST', base + '/schemes', { name: 'Topics' }),
+    );
+    const create = async (prefLabel: string) =>
+      json<{ id: string }>(
+        await send('POST', base + '/concepts', { prefLabel, schemeId: scheme.id }),
+      );
+    const parent = await create('Animals');
+    const child = await create('Cats');
+    const move = (id: string, broaderId: string | null) =>
+      send('PUT', base + '/concepts/' + id + '/broader', { broaderId });
+    expect(await json(await move(child.id, parent.id))).toMatchObject({ broaderId: parent.id });
+    expect((await move(parent.id, child.id)).ok).toBe(false);
+    expect((await send('DELETE', base + '/concepts/' + parent.id)).ok).toBe(false);
+    expect(await ctx.store.taxonomy.getConcept(scope, child.id)).toMatchObject({
+      broaderId: parent.id,
+    });
+    expect(await json(await move(child.id, null))).toMatchObject({ broaderId: null });
+  });
+
   it('serves concepts by slug, refusing a slug two schemes share without scheme', async () => {
     const { send } = await setup();
     const ids: string[] = [];
