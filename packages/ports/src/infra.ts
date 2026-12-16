@@ -54,6 +54,8 @@ export interface Subscription {
 }
 
 export interface DownloadUrlOptions {
+  /** Use the requested lifetime without rounding expiry to a shared cache window. */
+  readonly exactExpiry?: boolean;
   readonly expiresInSeconds?: number;
   readonly origin?: string;
 }

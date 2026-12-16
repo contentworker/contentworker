@@ -20,7 +20,7 @@ and set up agents that process new content on a cadence.
 A **release** is a named set of entries that should change together: a product launch, a
 campaign, a rebrand. Each item says whether the release will **publish** or **unpublish** it.
 Releases hold entries only; publish assets on their own (see [Media and assets](/guides/media/)).
-Publishing the release applies every item in one step, so readers never see half of a launch.
+Publishing the release commits every member’s change in one database transaction. Cached Delivery responses refresh asynchronously.
 
 1. **Create it.** In the admin, open **Releases** and press **New release**, then give it a title
    (`POST …/releases`).
@@ -30,15 +30,15 @@ Publishing the release applies every item in one step, so readers never see half
 3. **Publish it.** Press **Publish now…** and confirm (`POST …/releases/{id}/published`), or
    schedule it as below.
 
-The MCP tools are `releases_create`, `releases_add_entry`, `releases_get`, `releases_list` and
-`releases_publish`.
+The MCP tools are `releases_create`, `releases_add_entry`, `releases_get`, `releases_list`,
+`releases_remove_entry`, `releases_delete` and `releases_publish`.
 
 A release that would publish an entry a [gated workflow](/guides/workflows/#gate-publishing)
 covers is refused whole with `409 publish_gated`, naming every such entry, and nothing in it
 ships. Adding the entry is allowed; the check runs when the release publishes. Remove the entry,
 or ship the release from a run of the workflow (its `content.publish_release` node).
 
-Publishing a release emits one `entry.published` event per entry, plus a `release.published`
+Publishing a release emits `entry.published` for each publish action and `entry.unpublished` for each unpublish action, plus a `release.published`
 event that names them all, which is the one to subscribe to if a deploy hook should run once per
 launch.
 

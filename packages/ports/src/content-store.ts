@@ -1156,7 +1156,8 @@ export interface AssetZipJobRepo {
   get(scope: Scope, id: string): Promise<AssetZipJob | null>;
   /** Newest first, at most `limit`. */
   list(scope: Scope, limit: number): Promise<AssetZipJob[]>;
-  create(scope: Scope, job: AssetZipJob): Promise<void>;
+  /** When supplied, reserve an active slot in the same unit as the job insertion. */
+  create(scope: Scope, job: AssetZipJob, maxActive?: number): Promise<void>;
   update(scope: Scope, id: string, patch: AssetZipJobPatch): Promise<void>;
   /** Jobs whose archive expired by `at`, in every scope, oldest first: the sweep's work. */
   listExpired(at: Date, limit: number): Promise<{ readonly scope: Scope; readonly id: string }[]>;
@@ -1606,8 +1607,8 @@ export interface ReleaseRepo {
   create(scope: Scope, release: Release): Promise<void>;
   get(scope: Scope, id: string): Promise<Release | null>;
   list(scope: Scope): Promise<Release[]>;
-  /** Persists the updated release aggregate (status/publishedAt). */
-  save(scope: Scope, release: Release): Promise<void>;
+  /** Publishes only while the release is open and its membership and actions still match. */
+  save(scope: Scope, release: Release, expectedItems: readonly ReleaseItem[]): Promise<void>;
   delete(scope: Scope, id: string): Promise<void>;
   /** Adds (or replaces, by entityId) a member. */
   addItem(scope: Scope, releaseId: string, item: ReleaseItem): Promise<void>;
@@ -2370,9 +2371,13 @@ export interface EntryRepo {
     guard: BlockLockGuard,
   ): Promise<void>;
   /** Updates only the aggregate (status/pointers) — no new version. */
-  saveAggregate(scope: Scope, entry: Entry): Promise<void>;
+  saveAggregate(scope: Scope, entry: Entry, expectedVersion?: number): Promise<void>;
   /** Batch {@link saveAggregate} — one statement for the whole set. */
-  saveAggregateMany(scope: Scope, entries: readonly Entry[]): Promise<void>;
+  saveAggregateMany(
+    scope: Scope,
+    entries: readonly Entry[],
+    options?: { matchCurrentVersion: boolean },
+  ): Promise<void>;
   /**
    * Permanently removes an entry and every version snapshot of it. Irreversible
    * — the trash lifecycle (archive → restore) is the recoverable path, and this

@@ -110,7 +110,7 @@ export async function publishEntryTx(
     found.entry.publishedVersion !== null ? new Set([id]) : new Set(),
   );
 
-  await tx.entries.saveAggregate(scope, published);
+  await tx.entries.saveAggregate(scope, published, found.entry.currentVersion);
 
   // Capture the entry's taxonomy associations in the published snapshot so the
   // Delivery API can serve and filter on them without a second lookup. Read
@@ -160,7 +160,7 @@ export async function unpublishEntryTx(
     throw new InvalidStateError('Entry is not published');
   }
   const updated = stampChanged(unpublish(found.entry), actorOf(ctx));
-  await tx.entries.saveAggregate(scope, updated);
+  await tx.entries.saveAggregate(scope, updated, found.entry.currentVersion);
   await tx.entries.removePublished(scope, id);
   await tx.references.removeForEntry(scope, id);
   await tx.outbox.append({
@@ -330,6 +330,7 @@ export async function publishEntriesTx(
   await tx.entries.saveAggregateMany(
     scope,
     publishable.map((c) => c.published),
+    { matchCurrentVersion: true },
   );
   await tx.entries.putPublishedMany(
     scope,
@@ -408,7 +409,7 @@ export async function unpublishEntriesTx(
   if (unpublishable.length === 0) return { published: [], unchanged, failures };
 
   const occurredAt = ctx.clock.now().toISOString();
-  await tx.entries.saveAggregateMany(scope, unpublishable);
+  await tx.entries.saveAggregateMany(scope, unpublishable, { matchCurrentVersion: true });
   await tx.entries.removePublishedMany(
     scope,
     unpublishable.map((e) => e.id),

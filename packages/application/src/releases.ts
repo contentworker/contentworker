@@ -208,7 +208,7 @@ export async function publishReleaseTx(
     entryIds.push(item.entityId);
   }
 
-  await tx.releases.save(scope, shipped);
+  await tx.releases.save(scope, shipped, items);
   await tx.outbox.append({
     id: ctx.ids.newId(),
     type: 'release.published',

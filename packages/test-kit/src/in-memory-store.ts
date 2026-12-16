@@ -790,10 +790,23 @@ export class InMemoryContentStore implements ContentStore {
       versions.push(version);
       this.versionData.set(key, versions);
     },
-    saveAggregate: async (scope, entry) => {
+    saveAggregate: async (scope, entry, expectedVersion) => {
+      if (
+        expectedVersion !== undefined &&
+        this.entryData.get(`${scopeKey(scope)}::${entry.id}`)?.currentVersion !== expectedVersion
+      )
+        throw new TransactionConflictError();
       this.setEntry(scope, entry);
     },
-    saveAggregateMany: async (scope, entries) => {
+    saveAggregateMany: async (scope, entries, options) => {
+      if (
+        options?.matchCurrentVersion &&
+        entries.some(
+          (e) =>
+            this.entryData.get(`${scopeKey(scope)}::${e.id}`)?.currentVersion !== e.currentVersion,
+        )
+      )
+        throw new TransactionConflictError();
       for (const entry of entries) this.setEntry(scope, entry);
     },
     listExpiredTrash: async (scope, before, limit, after) => {
@@ -1708,7 +1721,15 @@ export class InMemoryContentStore implements ContentStore {
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
         .slice(0, Math.max(1, limit));
     },
-    create: async (scope, job) => {
+    create: async (scope, job, maxActive) => {
+      if (maxActive !== undefined) {
+        const prefix = `${scopeKey(scope)}::`;
+        const active = [...this.zipJobData].filter(
+          ([key, j]) =>
+            key.startsWith(prefix) && (j.status === 'pending' || j.status === 'running'),
+        );
+        if (active.length >= maxActive) throw new TransactionConflictError();
+      }
       this.zipJobData.set(`${scopeKey(scope)}::${job.id}`, job);
     },
     update: async (scope, id, patch) => {
@@ -2389,6 +2410,11 @@ export class InMemoryContentStore implements ContentStore {
     },
   };
 
+  private requireOpenRelease(scope: Scope, id: string) {
+    if (this.releaseData.get(`${scopeKey(scope)}::${id}`)?.status !== 'open')
+      throw new TransactionConflictError();
+  }
+
   readonly releases: ReleaseRepo = {
     create: async (scope, release) => {
       this.releaseData.set(`${scopeKey(scope)}::${release.id}`, release);
@@ -2401,14 +2427,27 @@ export class InMemoryContentStore implements ContentStore {
         .filter(([k]) => k.startsWith(prefix))
         .map(([, v]) => v);
     },
-    save: async (scope, release) => {
+    save: async (scope, release, expectedItems) => {
+      this.requireOpenRelease(scope, release.id);
+      const items = this.releaseItemData.get(`${scopeKey(scope)}::${release.id}`) ?? [];
+      const byId = new Map(items.map((item) => [item.entityId, item]));
+      if (
+        items.length !== expectedItems.length ||
+        expectedItems.some((item) => {
+          const held = byId.get(item.entityId);
+          return held?.action !== item.action || held.entityType !== item.entityType;
+        })
+      )
+        throw new TransactionConflictError();
       this.releaseData.set(`${scopeKey(scope)}::${release.id}`, release);
     },
     delete: async (scope, id) => {
+      this.requireOpenRelease(scope, id);
       this.releaseData.delete(`${scopeKey(scope)}::${id}`);
       this.releaseItemData.delete(`${scopeKey(scope)}::${id}`);
     },
     addItem: async (scope, releaseId, item) => {
+      this.requireOpenRelease(scope, releaseId);
       const key = `${scopeKey(scope)}::${releaseId}`;
       const items = (this.releaseItemData.get(key) ?? []).filter(
         (i) => i.entityId !== item.entityId,
@@ -2417,6 +2456,7 @@ export class InMemoryContentStore implements ContentStore {
       this.releaseItemData.set(key, items);
     },
     removeItem: async (scope, releaseId, entityId) => {
+      this.requireOpenRelease(scope, releaseId);
       const key = `${scopeKey(scope)}::${releaseId}`;
       this.releaseItemData.set(
         key,

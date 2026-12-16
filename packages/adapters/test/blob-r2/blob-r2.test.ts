@@ -312,6 +312,24 @@ describe('short-lived reads', () => {
     expect(readUrlExpiry(1801, 900)).toBe(3600);
   });
 
+  it('serves an exact-lifetime download until the requested expiry', async () => {
+    const { bucket } = fakeBucket();
+    await bucket.put(KEY, 'archive', { httpMetadata: { contentType: 'application/zip' } });
+    let now = 1000;
+    const options = { signer, bucket, now: () => now };
+    const blob = createR2BlobStore(bucket, options);
+    const url = await blob.getDownloadUrl(KEY, {
+      expiresInSeconds: 900,
+      exactExpiry: true,
+      origin: 'https://api.example',
+    });
+    expect(new URL(url).searchParams.get('exp')).toBe('1900');
+    now = 1900;
+    expect(await (await handleMediaRequest(new Request(url), options)).text()).toBe('archive');
+    now++;
+    expect((await handleMediaRequest(new Request(url), options)).status).toBe(403);
+  });
+
   it('serve until exp, refuse after it, and can point at another origin', async () => {
     const { bucket } = fakeBucket();
     await bucket.put(KEY, 'bytes', { httpMetadata: { contentType: 'image/png' } });
