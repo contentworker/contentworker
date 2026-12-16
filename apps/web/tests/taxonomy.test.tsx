@@ -28,7 +28,7 @@ const client = {
       slug: 'cats',
       description: null,
       labels: {},
-      broaderId: null,
+      broaderId: null as string | null,
       usage: { count: 1, byContentType: { article: 1 } },
     },
   ]),
@@ -40,6 +40,7 @@ const client = {
     locales: ['en-US', 'de', 'fr'],
   })),
   updateTag: vi.fn(async () => tag),
+  setConceptBroader: vi.fn(async () => ({})),
   updateConcept: vi.fn(async () => ({})),
   createTag: vi.fn(async () => tag),
   deleteTag: vi.fn(async () => {}),
@@ -75,6 +76,22 @@ afterEach(() => {
 });
 
 describe('taxonomy screen', () => {
+  it('keeps an orphan visible and lets an editor repair it at the top level', async () => {
+    const [cat] = await client.listConcepts();
+    client.listConcepts.mockResolvedValueOnce([{ ...cat!, broaderId: 'missing' }]);
+    renderTaxonomy();
+    const move = await screen.findByRole('button', { name: 'Move “Cats”' });
+    expect(screen.getByText(/Parent unavailable/)).toBeTruthy();
+    fireEvent.click(move);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(move);
+    fireEvent.click(move);
+    fireEvent.click(screen.getByRole('button', { name: 'Move concept' }));
+    await waitFor(() => expect(client.setConceptBroader).toHaveBeenCalledWith('c-1', null));
+    await waitFor(() => expect(screen.queryByText(/Parent unavailable/)).toBeNull());
+    expect(document.activeElement).toBe(move);
+  });
+
   it('shows each concept’s slug and published count, and edits it', async () => {
     renderTaxonomy();
     expect(await screen.findByText('cats')).toBeTruthy();

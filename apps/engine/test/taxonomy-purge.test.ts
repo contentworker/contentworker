@@ -2,9 +2,12 @@ import { env } from 'cloudflare:workers';
 import {
   type AppContext,
   consumeEvent,
+  createConcept,
+  createScheme,
   createSpace,
   createTag,
   deleteTag,
+  setConceptBroader,
   updateTag,
 } from '@contentworker/application';
 import { createD1Store } from '@contentworker/db';
@@ -51,6 +54,35 @@ describe('taxonomy changes in the engine', () => {
     }
     expect([...plan.delivery]).toEqual([`cw:${spaceId}:main`]);
     expect(plan.media.size + plan.revoked.size).toBe(0);
+  });
+
+  it('persists a new parent with a scoped change event that plans a Delivery purge', async () => {
+    const ctx: AppContext = {
+      store,
+      clock: { now: () => new Date() },
+      ids: { newId: () => crypto.randomUUID() },
+    };
+    const spaceId = 'tree-' + crypto.randomUUID().slice(0, 8);
+    await createSpace(ctx, { spaceId, name: 'Tree', defaultLocale: 'en-US' });
+    const scope = { spaceId, environmentId: 'main' };
+    const scheme = await createScheme(ctx, scope, { name: 'Topics' });
+    const parent = await createConcept(ctx, scope, { schemeId: scheme.id, prefLabel: 'Animals' });
+    const child = await createConcept(ctx, scope, { schemeId: scheme.id, prefLabel: 'Cats' });
+    await setConceptBroader(ctx, scope, child.id, parent.id);
+    expect(await store.taxonomy.getConcept(scope, child.id)).toMatchObject({
+      broaderId: parent.id,
+    });
+    const rows = await env.DB.prepare(
+      "select payload from outbox where json_extract(payload, '$.termId') = ? and json_extract(payload, '$.type') = 'taxonomy.changed' order by rowid",
+    )
+      .bind(child.id)
+      .all<{ payload: string }>();
+    expect(rows.results).toHaveLength(2);
+    const event = JSON.parse(rows.results[1]!.payload) as DomainEvent;
+    const plan = newPurgePlan();
+    await consumeEvent(ctx, { sender: new RecordingWebhookSender() }, event);
+    await planPurges(ctx, plan, event);
+    expect([...plan.delivery]).toEqual([`cw:${spaceId}:main`]);
   });
 
   it('repairs taxonomy once a day, on the 04:15 UTC tick', () => {

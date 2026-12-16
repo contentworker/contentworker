@@ -2151,6 +2151,41 @@ test('ingests a PDF and opens its extracted image in the DAM', async ({ page, re
   ).toBeVisible();
 });
 
+test('moves a concept to the top level and keeps the change on reload', async ({
+  page,
+  request,
+}) => {
+  await withoutAssistant(page);
+  const base = MGMT + '/taxonomy';
+  const name = 'Topics ' + Date.now();
+  const scheme = await api(request, 'POST', base + '/schemes', { name });
+  expect(scheme.ok()).toBe(true);
+  const schemeId = (await scheme.json()).id;
+  const create = async (prefLabel: string, broaderId: string | null) => {
+    const res = await api(request, 'POST', base + '/concepts', { schemeId, prefLabel, broaderId });
+    expect(res.ok()).toBe(true);
+    return (await res.json()).id;
+  };
+  const parent = await create('Animals', null);
+  const child = await create('Cats', parent);
+  await openCms(page, '/taxonomy');
+  await page.getByRole('button', { name, exact: true }).click();
+  const move = page.getByRole('button', { name: 'Move “Cats”' });
+  await move.click();
+  await page.getByRole('combobox', { name: 'New parent for “Cats”' }).click();
+  await page.getByRole('option', { name: 'Top level' }).click();
+  await page.getByRole('button', { name: 'Move concept', exact: true }).click();
+  await expect(move).toBeFocused();
+  await page.reload();
+  await page.getByRole('button', { name, exact: true }).click();
+  await move.click();
+  await expect(page.getByRole('combobox', { name: 'New parent for “Cats”' })).toContainText(
+    'Top level',
+  );
+  for (const id of [child, parent]) await api(request, 'DELETE', base + '/concepts/' + id);
+  await api(request, 'DELETE', base + '/schemes/' + schemeId);
+});
+
 const editorialLists = [
   {
     path: '/taxonomy',

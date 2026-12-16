@@ -169,6 +169,8 @@ menu at the sidebar's foot (the More sheet on a phone). Settings sections are ad
 - **Taxonomy** (`/taxonomy`): concept schemes, concepts, tags. Each term shows its slug and how
   many published entries carry it; Edit opens a sheet (`TermEditor`) for its label, slug,
   description and a label per other locale of the space, saving only what changed.
+  Move puts a concept under another in the same scheme or at the top level.
+  A concept with an unavailable parent stays visible so an editor can repair it.
 - **Settings**: API keys, roles, OAuth connected apps, webhooks, functions, AI actions, app
   extensions (iframe panels, `ExtensionFrame`), plugins, environments and aliases, branch
   compare/merge, redirects, menus, the space audit log.

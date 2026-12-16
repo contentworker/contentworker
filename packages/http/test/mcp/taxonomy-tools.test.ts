@@ -98,6 +98,59 @@ async function connect(deps: McpDeps, principal: Principal) {
 }
 
 describe('taxonomy tools (MCP), on the HTTP routes’ use-cases', () => {
+  it('lists schemes, moves a concept and emits only successful changes', async () => {
+    const { ctx, deps } = await setup();
+    const call = await connect(deps, admin);
+    const read = await connect(deps, reader);
+    const scheme = (await call('taxonomy_create_scheme', { name: 'Topics' })).body as {
+      id: string;
+    };
+    expect((await read('taxonomy_list_schemes')).body).toEqual([scheme]);
+    const create = async (prefLabel: string) =>
+      (await call('taxonomy_create_concept', { schemeId: scheme.id, prefLabel })).body as {
+        id: string;
+      };
+    const parent = await create('Animals');
+    const child = await create('Cats');
+    const move = 'taxonomy_set_concept_broader';
+    const args = { id: child.id, broaderId: parent.id };
+    expect((await read(move, args)).isError).toBe(true);
+    expect((await call(move, args)).body).toMatchObject({ broaderId: parent.id });
+    expect((await call(move, { id: parent.id, broaderId: child.id })).isError).toBe(true);
+    expect(await ctx.store.taxonomy.getConcept(scope, child.id)).toMatchObject({
+      broaderId: parent.id,
+    });
+    expect((await call(move, { id: child.id, broaderId: null })).body).toMatchObject({
+      broaderId: null,
+    });
+    const events = (await ctx.store.outbox.readPending(100)).filter(
+      (e) => 'type' in e && e.type === 'taxonomy.changed',
+    );
+    expect(events.map((e) => e.termId)).toEqual([parent.id, child.id, child.id, child.id]);
+    expect(read.reads.has('taxonomy_list_schemes')).toBe(true);
+    expect(call.reads.has(move)).toBe(false);
+  });
+
+  it('reads current associations before publishing and checks the entry grant', async () => {
+    const { ctx, deps } = await setup();
+    const call = await connect(deps, admin);
+    const read = await connect(deps, reader);
+    const { entry } = await createEntry(ctx, scope, {
+      contentTypeApiId: 'story',
+      fields: { title: { 'en-US': 'One' } },
+    });
+    const args = { entryId: entry.id };
+    const name = 'entries_get_metadata';
+    expect(read.reads.has(name)).toBe(true);
+    expect((await read(name, args)).body).toEqual({ tags: [], concepts: [] });
+    const tag = (await call('taxonomy_create_tag', { name: 'News' })).body as { id: string };
+    await call('entries_set_metadata', { ...args, tags: [tag.id] });
+    expect((await read(name, args)).body).toEqual({ tags: [tag.id], concepts: [] });
+    const denied = await connect(deps, { ...reader, contentGrants: [] });
+    expect((await denied(name, args)).isError).toBe(true);
+    expect((await read(name, { entryId: 'missing' })).isError).toBe(true);
+  });
+
   it('creates, edits, looks up by slug and counts terms', async () => {
     const { ctx, deps } = await setup();
     const call = await connect(deps, admin);

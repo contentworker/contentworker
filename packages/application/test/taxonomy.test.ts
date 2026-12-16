@@ -13,6 +13,8 @@ import {
   createEntry,
   createScheme,
   createTag,
+  deleteConcept,
+  deleteScheme,
   deleteTag,
   entryQueryFrom,
   getDeliveredConcept,
@@ -94,6 +96,35 @@ describe('taxonomy vocabulary', () => {
     await expect(setConceptBroader(ctx, scope, animals.id, cats.id)).rejects.toBeInstanceOf(
       InvalidStateError,
     );
+  });
+
+  it('keeps a hierarchy in its scheme and refuses deletes that would strand children', async () => {
+    const a = await createScheme(ctx, scope, { name: 'Topics' });
+    const b = await createScheme(ctx, scope, { name: 'Places' });
+    const parent = await createConcept(ctx, scope, { schemeId: a.id, prefLabel: 'Animals' });
+    const child = await createConcept(ctx, scope, {
+      schemeId: a.id,
+      prefLabel: 'Cats',
+      broaderId: parent.id,
+    });
+    const place = await createConcept(ctx, scope, { schemeId: b.id, prefLabel: 'Paris' });
+    const before = await pending(ctx);
+    await expect(
+      createConcept(ctx, scope, { schemeId: b.id, prefLabel: 'Dogs', broaderId: parent.id }),
+    ).rejects.toBeInstanceOf(InvalidStateError);
+    await expect(setConceptBroader(ctx, scope, child.id, place.id)).rejects.toBeInstanceOf(
+      InvalidStateError,
+    );
+    await expect(deleteScheme(ctx, scope, a.id)).rejects.toBeInstanceOf(InvalidStateError);
+    await expect(deleteConcept(ctx, scope, parent.id)).rejects.toBeInstanceOf(InvalidStateError);
+    expect(await pending(ctx)).toEqual(before);
+    expect(await ctx.store.taxonomy.getConcept(scope, child.id)).toEqual(child);
+    await setConceptBroader(ctx, scope, child.id, null);
+    await deleteConcept(ctx, scope, parent.id);
+    expect(await ctx.store.taxonomy.getConcept(scope, child.id)).toMatchObject({ broaderId: null });
+    await deleteConcept(ctx, scope, child.id);
+    await deleteScheme(ctx, scope, a.id);
+    expect(await ctx.store.taxonomy.getScheme(scope, a.id)).toBeNull();
   });
 
   it('rejects associating an entry with an unknown tag', async () => {
