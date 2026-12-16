@@ -87,6 +87,7 @@ const TOOL_TARGET_TYPES: readonly (readonly [RegExp, string])[] = [
   [/^views_/, 'saved_view'],
   [/^taxonomy_\w+_tag$/, 'tag'],
   [/^taxonomy_\w+_concept$/, 'concept'],
+  [/^taxonomy_set_concept_broader$/, 'concept'],
   [/^webhooks?_/, 'webhook'],
 ];
 

@@ -124,7 +124,7 @@ describe('taxonomy tools (MCP), on the HTTP routes’ use-cases', () => {
       broaderId: null,
     });
     const events = (await ctx.store.outbox.readPending(100)).filter(
-      (e) => e.type === 'taxonomy.changed',
+      (e) => 'type' in e && e.type === 'taxonomy.changed',
     );
     expect(events.map((e) => e.termId)).toEqual([parent.id, child.id, child.id, child.id]);
     expect(read.reads.has('taxonomy_list_schemes')).toBe(true);
