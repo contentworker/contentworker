@@ -481,7 +481,7 @@ it.each([
   ['delete', deleteAsset],
 ] as const)(
   '%s purges the environment when an asset belongs to more than 100 collections',
-  async (_, withdraw) => {
+  async (operation, withdraw) => {
     const { ctx, scope } = await space();
     const { asset } = await createAsset(ctx, new FakeBlobStore(), scope, {
       fileName: 'logo.png',
@@ -493,6 +493,7 @@ it.each([
       const c = await createAssetCollection(ctx, scope, { name: 'collection ' + i });
       await addToAssetCollection(ctx, scope, c.id, [asset.id]);
     }
+    if (operation === 'delete') await archiveAsset(ctx, scope, asset.id);
     const since = await lastRowid();
     await withdraw(ctx, scope, asset.id);
     const plan = newPurgePlan();
