@@ -145,6 +145,20 @@ describe('the shared handler', () => {
       expect(all).toContain('function_create');
       expect(some).not.toContain('function_create');
       expect(some).toContain('docs_list');
+      expect(some).toEqual(
+        expect.arrayContaining([
+          'delivered_entries_list',
+          'delivered_entry_get',
+          'delivered_routes_list',
+          'delivered_assets_list',
+          'delivered_asset_get',
+          'delivered_tags_list',
+          'delivered_tag_get',
+          'delivered_concepts_list',
+          'delivered_concept_get',
+        ]),
+      );
+      expect(some).not.toContain('delivered_search');
       expect(some.length).toBeLessThan(all.length);
     },
   );

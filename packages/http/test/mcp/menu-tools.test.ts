@@ -86,6 +86,67 @@ const field = (apiId: string, type: string, position: number) => ({
 });
 
 describe('menu tools (MCP), on the HTTP routes’ use-cases', () => {
+  it('delivers published routes and entries with filters, field selection and grants', async () => {
+    const { ctx, deps } = await setup();
+    const scope = { spaceId: SPACE, environmentId: 'main' };
+    await createContentType(ctx, SYSTEM_CALLER, scope, {
+      apiId: 'page',
+      name: 'Page',
+      displayField: 'title',
+      urlPattern: '/{slug}',
+      fields: [field('title', 'Symbol', 0), field('slug', 'Slug', 1)] as never,
+    });
+    await publishContentType(ctx, scope, 'page');
+    const add = (title: string) =>
+      createEntry(ctx, scope, {
+        contentTypeApiId: 'page',
+        fields: { title: { 'en-US': title }, slug: { 'en-US': title.toLowerCase() } },
+      });
+    const live = await add('About');
+    const draft = await add('Draft');
+    await publishEntry(ctx, scope, live.entry.id);
+    const token: Principal = { kind: 'cda', spaceId: SPACE, scopes: [SCOPES.deliveryRead] };
+    const read = await connect(deps, token);
+    expect((await read('delivered_routes_list')).body).toEqual({
+      items: [{ contentType: 'page', urlPattern: '/{slug}' }],
+      total: 1,
+    });
+    expect(
+      (
+        await read('delivered_entries_list', {
+          query: 'content_type=page&fields.title=About&locale=en-US',
+        })
+      ).body,
+    ).toMatchObject({ total: 1, items: [{ fields: { title: 'About' } }] });
+    expect((await read('delivered_entries_list', { query: 'fields.title=Missing' })).body).toEqual({
+      items: [],
+      total: 0,
+    });
+    const one = await read('delivered_entry_get', {
+      id: live.entry.id,
+      select: 'fields.title',
+      locale: 'en-US',
+    });
+    expect((one.body as { fields: unknown }).fields).toEqual({ title: 'About' });
+    expect((await read('delivered_entry_get', { id: draft.entry.id })).isError).toBe(true);
+    const search = await connect(deps, { ...token, scopes: [SCOPES.searchRead] });
+    const lookup = { query: 'About', mode: 'lexical' };
+    expect((await search('delivered_search', lookup)).body).toMatchObject({
+      hits: [{ entryId: live.entry.id }],
+    });
+    expect((await search('delivered_search', { ...lookup, query: 'Draft' })).body).toEqual({
+      hits: [],
+    });
+    expect((await read('delivered_search', lookup)).isError).toBe(true);
+    const restricted = await connect(deps, {
+      ...token,
+      contentGrants: [{ contentTypeApiId: 'other', actions: ['read'] }],
+    });
+    expect((await restricted('delivered_routes_list')).body).toEqual({ items: [], total: 0 });
+    expect((await restricted('delivered_entries_list')).body).toEqual({ items: [], total: 0 });
+    expect((await restricted('delivered_entry_get', { id: live.entry.id })).isError).toBe(true);
+  });
+
   it('manages a menu end to end and reads it as Delivery serves it', async () => {
     const { ctx, deps } = await setup();
     const scope = { spaceId: SPACE, environmentId: 'main' };

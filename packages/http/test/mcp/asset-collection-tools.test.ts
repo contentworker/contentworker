@@ -295,3 +295,30 @@ it('reads an ordered published collection as a Delivery-only principal', async (
     (await read('delivered_collection_get', { id, cursor: page.nextCursor })).body,
   ).toMatchObject({ items: [{ id: first.id }] });
 });
+
+it('reads only published assets by ID and by cursor with a Delivery key', async () => {
+  const { ctx, deps, add } = await setup();
+  const draft = await add('draft.png');
+  const ids = [];
+  for (const name of ['one.png', 'two.png']) {
+    const asset = await add(name);
+    await publishAsset(ctx, scope, asset.id);
+    ids.push(asset.id);
+  }
+  const token: Principal = { kind: 'cda', spaceId: SPACE, scopes: [SCOPES.deliveryRead] };
+  const read = await connect(deps, token);
+  const page = (await read('delivered_assets_list', { limit: 1, kind: 'image' })).body as {
+    items: { id: string }[];
+    nextCursor: string;
+  };
+  expect(page.nextCursor).toBeTruthy();
+  const next = (
+    await read('delivered_assets_list', { limit: 1, kind: 'image', cursor: page.nextCursor })
+  ).body as { items: { id: string }[] };
+  expect([...page.items, ...next.items].map((item) => item.id).sort()).toEqual(ids.sort());
+  expect((await read('delivered_asset_get', { id: ids[0] })).body).toMatchObject({ id: ids[0] });
+  expect((await read('delivered_asset_get', { id: draft.id })).isError).toBe(true);
+  const limited = await connect(deps, { ...token, contentGrants: [] });
+  expect((await limited('delivered_assets_list')).body).toEqual({ items: [], total: 0 });
+  expect((await limited('delivered_asset_get', { id: ids[0] })).isError).toBe(true);
+});

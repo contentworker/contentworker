@@ -55,6 +55,19 @@ Your client lists the tools your token's scopes can use, with their descriptions
 and input schemas, when it connects. Each tool checks the token's scopes and role grants before it runs, and writes go
 through the same validation, versioning and events as a person's.
 
+With a Delivery key, use `delivered_routes_list` to discover published URL patterns.
+Pass a Delivery query string such as `content_type=article&locale=de&limit=10` to
+`delivered_entries_list` in `query`. Fetch one published entry with `delivered_entry_get`.
+Omit the locale for per-locale fields or supply one for resolved values.
+
+For public files, use `delivered_assets_list` and `delivered_asset_get`. For archive pages,
+`delivered_tags_list` and `delivered_concepts_list` include published usage counts.
+`delivered_tag_get` and `delivered_concept_get` look up one slug. Pass `scheme` when
+multiple schemes use the same concept slug.
+
+With `search:read`, call `delivered_search` with `query`, optional `topK` and a `mode` of
+`hybrid` (default), `lexical` or `semantic`. Results use the locales enabled for Delivery.
+
 | Area | Tools |
 | --- | --- |
 | Content | `entries_query`, `entries_field_values`, `entries_get`, `singleton_get`, `entries_create`, `entries_update`, `entries_validate`, `entries_set_metadata`, `entries_move`, `entries_preview_link`, `entries_publish`, `entries_unpublish`, `entries_trash`, `entries_list_trashed`, `entries_restore`, `entries_purge`, `trash_settings_get`, `trash_settings_set`, `entries_duplicate`, `entries_list_versions`, `entries_diff_versions`, `entries_change_summary`, `entries_restore_version`, `entries_bulk_action`, `entries_suggest`, `entry_apply_tags`, `comments_add`, `comments_delete`, `comments_list`, `tasks_create`, `tasks_list`, `tasks_resolve`, `tasks_reassign`, `tasks_reopen`, `tasks_delete`, `workflow_transition` |

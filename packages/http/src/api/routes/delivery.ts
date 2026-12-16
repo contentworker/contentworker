@@ -13,7 +13,6 @@ import {
   getDeliveredMenu,
   getDeliveredSingleton,
   getDeliveredTag,
-  getPublishedEntry,
   listDeliveredAssets,
   listDeliveredConcepts,
   listDeliveredMenus,
@@ -21,13 +20,10 @@ import {
   listDeliveredRoutes,
   listDeliveredSitemap,
   listDeliveredTags,
-  listPublishedEntries,
   liveEventFor,
   MAX_PAGE_LIMIT,
   MAX_SITEMAP_PAGE,
   maskDeliveredFields,
-  parseEntryQuery,
-  parseFieldSelection,
   parseImageTransform,
   resolveDeliveredRedirect,
   searchDeliveredAssets,
@@ -35,11 +31,9 @@ import {
   visibleSearchHits,
 } from '@contentworker/application';
 import {
-  assertQueryRespectsFieldRules,
   authorize,
   authorizeContent,
   canAccessContentType,
-  projectFields,
   SCOPES,
   type Scope,
 } from '@contentworker/domain';
@@ -67,13 +61,11 @@ import {
   principalMiddleware,
   requireScope,
 } from '../auth';
+import { deliveredEntries, deliveredEntry, MAX_INCLUDE_DEPTH } from '../delivery-entries';
 import type { DeliveryDocKey } from '../docs/delivery-docs';
 import { onError } from '../http';
 import { parseAssetSearchQuery, parseDeliveredAssetQuery } from '../query';
 import { renderSitemapXml, sitemapBase } from '../sitemap-xml';
-
-/** Max reference-resolution depth a delivery client may request. */
-const MAX_INCLUDE_DEPTH = 10;
 
 /**
  * Max GraphQL selection-set nesting accepted (abuse/complexity guard). Room for a page's blocks at
@@ -181,20 +173,14 @@ export function deliveryRoutes(deps: AuthDeps, describe: Describe = undocumented
     describe('listEntries'),
     requireScope(SCOPES.deliveryRead),
     async (c) => {
-      const query = parseEntryQuery(new URL(c.req.url).searchParams);
-      // Filters, ordering and search over a field the caller can't read would reveal it.
-      assertQueryRespectsFieldRules(c.get('principal'), query);
-      const items = await listPublishedEntries(ctx, scopeOf(c), query, {
-        principal: c.get('principal'),
-        locale: c.req.query('locale'),
-        include: clampCount(c.req.query('include'), MAX_INCLUDE_DEPTH, { min: 0 }),
-      });
-      // Granular RBAC: drop entries of ungranted types, mask denied fields.
-      const principal = c.get('principal');
-      const visible = items
-        .filter((e) => canAccessContentType(principal, 'read', e.contentType))
-        .map((e) => ({ ...e, fields: maskDeliveredFields(principal, e.contentType, e.fields) }));
-      return c.json({ items: visible, total: visible.length });
+      return c.json(
+        await deliveredEntries(
+          ctx,
+          scopeOf(c),
+          c.get('principal'),
+          new URL(c.req.url).searchParams,
+        ),
+      );
     },
   );
 
@@ -203,18 +189,15 @@ export function deliveryRoutes(deps: AuthDeps, describe: Describe = undocumented
     describe('getEntry'),
     requireScope(SCOPES.deliveryRead),
     async (c) => {
-      const entry = await getPublishedEntry(ctx, scopeOf(c), c.req.param('id'), {
-        locale: c.req.query('locale'),
-        include: clampCount(c.req.query('include'), MAX_INCLUDE_DEPTH, { min: 0 }),
-      });
-      const principal = c.get('principal');
-      authorizeContent(principal, 'read', entry.contentType);
-      const fields = maskDeliveredFields(principal, entry.contentType, entry.fields);
-      const select = parseFieldSelection(c.req.query('select'));
-      return c.json({
-        ...entry,
-        fields: select ? projectFields(fields, select) : fields,
-      });
+      return c.json(
+        await deliveredEntry(
+          ctx,
+          scopeOf(c),
+          c.get('principal'),
+          c.req.param('id'),
+          new URL(c.req.url).searchParams,
+        ),
+      );
     },
   );
 
