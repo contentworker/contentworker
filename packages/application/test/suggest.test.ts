@@ -109,6 +109,13 @@ describe('scoping', () => {
     await add('recipe', 'Baking powder', 'name');
   });
 
+  it('returns the most recently changed entries across types before applying the limit', async () => {
+    await add('recipe', 'Latest', 'name');
+    expect((await suggestEntries(ctx, scope, { limit: 1 })).map((h) => h.title)).toEqual([
+      'Latest',
+    ]);
+  });
+
   it('searches one content type when asked', async () => {
     const hits = await suggestEntries(ctx, scope, { q: 'Baking', contentTypeApiId: 'recipe' });
     expect(hits.map((h) => h.contentType)).toEqual(['recipe']);
@@ -135,6 +142,21 @@ describe('scoping', () => {
 });
 
 describe('titles', () => {
+  it('resolves a title through the configured fallback before the default', async () => {
+    const store = ctx.store as InMemoryContentStore;
+    store.seedSpace({
+      spaceId: SPACE,
+      defaultLocale: 'en-US',
+      locales: ['en-US', 'de-DE', 'de-AT'],
+      fallbacks: { 'de-AT': 'de-DE' },
+    });
+    await createEntry(ctx, scope, {
+      contentTypeApiId: 'article',
+      fields: { title: { 'en-US': 'Bread', 'de-DE': 'Brot' } },
+    });
+    expect((await suggestEntries(ctx, scope, { locale: 'de-AT' }))[0]?.title).toBe('Brot');
+  });
+
   it('uses the requested locale', async () => {
     await createEntry(ctx, scope, {
       contentTypeApiId: 'article',

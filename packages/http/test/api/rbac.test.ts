@@ -656,6 +656,15 @@ describe('granular RBAC over HTTP', () => {
     expect(deniedGet.status).toBe(403);
   });
 
+  it('limits suggestions to readable types before filling a page', async () => {
+    const result = await app.request('/preview/s1/main/suggest?limit=1', { headers: editor });
+    expect(await result.json()).toMatchObject({ items: [{ id: postId, title: 'A post' }] });
+    const denied = await app.request('/preview/s1/main/suggest?content_type=page', {
+      headers: editor,
+    });
+    expect(await denied.json()).toEqual({ items: [] });
+  });
+
   it('pages the preview list over readable types only: no cursor names a hidden entry', async () => {
     // The `page` entry would end the first page in title order ("A page" < "A post").
     const first = (await (

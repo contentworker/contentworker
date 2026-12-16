@@ -9,6 +9,7 @@ import {
   createSpace,
   publishContentType,
   SYSTEM_CALLER,
+  trashEntry,
 } from '@contentworker/application';
 import { type Principal, SCOPES } from '@contentworker/domain';
 import {
@@ -109,6 +110,69 @@ describe('richer queries over MCP', () => {
       name: 'entries_query',
       arguments: { space: SPACE, contentType: 'page', ...args },
     });
+
+  it('resolves a requested locale on preview pages and single reads while preserving maps by default', async () => {
+    const client = await connect(deps, READER);
+    const page = text(
+      await query(client, {
+        locale: 'en-US',
+        limit: 1,
+        order: [{ field: 'title', direction: 'asc' }],
+      }),
+    );
+    expect(page.items[0].fields.title).toBe('Apple');
+    const args = { space: SPACE, id: page.items[0].id };
+    const get = async (extra: Record<string, string>) =>
+      text(await client.callTool({ name: 'entries_get', arguments: { ...args, ...extra } }));
+    expect((await get({ locale: 'en-US' })).fields.title).toBe('Apple');
+    expect((await get({})).fields.title).toEqual({ 'en-US': 'Apple' });
+  });
+
+  it('pages the trash separately from active entries, with locale and field rules intact', async () => {
+    const client = await connect(deps, {
+      ...READER,
+      contentGrants: [{ contentTypeApiId: 'page', actions: ['read'], deniedFields: ['secret'] }],
+    });
+    const active = text(await query(client, {})) as Page;
+    for (const row of active.items.slice(0, 2)) await trashEntry(deps.ctx, scope, row.id);
+    const options = { trashed: true, limit: 1, locale: 'en-US' };
+    const first = text(await query(client, options));
+    expect(first.nextCursor).toBeTruthy();
+    const last = text(await query(client, { ...options, cursor: first.nextCursor }));
+    expect(last.nextCursor).toBeUndefined();
+    const rows = [...first.items, ...last.items];
+    expect(rows.map((row) => row.id).sort()).toEqual(
+      active.items
+        .slice(0, 2)
+        .map((row) => row.id)
+        .sort(),
+    );
+    for (const row of rows) {
+      expect(row.fields.title).toEqual(expect.any(String));
+      expect(row.fields).not.toHaveProperty('secret');
+    }
+    expect(text(await query(client, {})).items).toEqual(active.items.slice(2));
+  });
+
+  it('suggests only readable entries and never matches a masked display field', async () => {
+    const suggest = async (contentTypeApiId: string, q: string, deniedFields: string[] = []) => {
+      const client = await connect(deps, {
+        ...READER,
+        contentGrants: [{ contentTypeApiId, actions: ['read'], deniedFields }],
+      });
+      return text(
+        await client.callTool({
+          name: 'entries_suggest',
+          arguments: { space: SPACE, q, limit: 1 },
+        }),
+      );
+    };
+    expect(await suggest('page', 'Apple')).toMatchObject([{ title: 'Apple' }]);
+    expect(await suggest('post', 'Apple')).toEqual([]);
+    expect(await suggest('page', 'Apple', ['title'])).toEqual([]);
+    const [masked] = await suggest('page', '', ['title']);
+    expect(masked.title).toBe(masked.id);
+  });
 
   it('startsWith, between and a component path as filters', async () => {
     const client = await connect(deps, READER);

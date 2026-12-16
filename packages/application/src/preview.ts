@@ -1,12 +1,16 @@
 import {
+  canAccessContentType,
+  deniedFieldsFor,
   type Entry,
   type EntryKeyset,
   entryKeysetOf,
   entrySysOf,
   keysetOrder,
   NotFoundError,
+  type Principal,
   projectFields,
   type QueryOrder,
+  resolveLocalizedValue,
   type Scope,
   ValidationError,
 } from '@contentworker/domain';
@@ -301,6 +305,7 @@ export async function suggestEntries(
   ctx: AppContext,
   scope: Scope,
   input: SuggestEntriesInput = {},
+  principal?: Principal,
 ): Promise<EntrySuggestion[]> {
   const limit = Math.min(Math.max(input.limit ?? SUGGEST_DEFAULT_LIMIT, 1), SUGGEST_MAX_LIMIT);
   const config = await spaceConfig(ctx, scope);
@@ -320,32 +325,37 @@ export async function suggestEntries(
   // shape that was failing.
   const perType = await Promise.all(
     types.map(async (type) => {
+      if (principal && !canAccessContentType(principal, 'read', type.apiId)) return [];
+      const hidden =
+        principal && deniedFieldsFor(principal, type.apiId).includes(type.displayField);
+      if (hidden && q) return [];
       const entries = await ctx.store.entries.list(scope, {
         contentTypeApiId: type.apiId,
         limit,
+        order: [{ field: 'sys.updatedAt', direction: 'desc' }],
         archived: false,
         ...(q ? { filters: [{ field: type.displayField, op: 'match' as const, value: q }] } : {}),
       });
-      return entries.map((found) => ({
-        id: found.entry.id,
-        contentType: type.apiId,
-        status: found.entry.status,
-        title: titleOf(found.fields[type.displayField], locale, config, found.entry.id),
-      }));
+      return entries.map(({ entry, fields, updatedAt }) => {
+        const value = hidden ? undefined : fields[type.displayField];
+        const title = value && resolveLocalizedValue(value, config, locale);
+        return {
+          updatedAt: updatedAt ?? '',
+          suggestion: {
+            id: entry.id,
+            contentType: type.apiId,
+            status: entry.status,
+            title: typeof title === 'string' && title ? title : entry.id,
+          },
+        };
+      });
     }),
   );
 
-  return perType.flat().slice(0, limit);
-}
-
-/** The display value a person recognises, or the id when the field is empty. */
-function titleOf(
-  value: unknown,
-  locale: string,
-  config: { defaultLocale: string; locales: readonly string[]; fallbacks?: unknown },
-  fallback: string,
-): string {
-  const localized = value as Record<string, unknown> | undefined;
-  const resolved = localized?.[locale] ?? localized?.[config.defaultLocale];
-  return typeof resolved === 'string' && resolved ? resolved : fallback;
+  // Merge the newest candidates across types before taking the chooser's page.
+  return perType
+    .flat()
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, limit)
+    .map((row) => row.suggestion);
 }

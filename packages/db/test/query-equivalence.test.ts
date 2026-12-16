@@ -5,6 +5,7 @@ import {
   createSpace,
   publishEntry,
   SYSTEM_CALLER,
+  suggestEntries,
 } from '@contentworker/application';
 import type { Clock, EntryQuery, IdGenerator } from '@contentworker/ports';
 import { InMemoryContentStore } from '@contentworker/test-kit';
@@ -310,6 +311,20 @@ describe('D1 ≡ in-memory query equivalence', { timeout: 60_000 }, () => {
     expect(page).toEqual(await memCtx.store.entries.listPublished(scope, q));
     expect(await store.entries.listPublished(scope, { ...q, readablePublishedTypes: [] })).toEqual(
       [],
+    );
+  });
+
+  it('fills a recent suggestions page even when the type exceeds the scan limit', async () => {
+    const store = createD1Store(testDb, { queryScanLimit: 2 });
+    const recent = await suggestEntries({ ...d1Ctx, store }, scope, { limit: 3 });
+    const all = await d1.entries.list(scope, {});
+    const times = new Map(all.map((row) => [row.entry.id, row.updatedAt]));
+    expect(recent.map((item) => times.get(item.id))).toEqual(
+      all
+        .map((row) => row.updatedAt)
+        .sort()
+        .reverse()
+        .slice(0, 3),
     );
   });
 

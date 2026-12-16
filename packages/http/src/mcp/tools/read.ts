@@ -178,12 +178,17 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
     async (args) => {
       guard(SCOPES.previewRead, scopeOf(args));
       return ok(
-        await suggestEntries(ctx, scopeOf(args), {
-          ...(args.q ? { q: args.q } : {}),
-          ...(args.contentTypeApiId ? { contentTypeApiId: args.contentTypeApiId } : {}),
-          ...(args.locale ? { locale: args.locale } : {}),
-          ...(args.limit ? { limit: args.limit } : {}),
-        }),
+        await suggestEntries(
+          ctx,
+          scopeOf(args),
+          {
+            ...(args.q ? { q: args.q } : {}),
+            ...(args.contentTypeApiId ? { contentTypeApiId: args.contentTypeApiId } : {}),
+            ...(args.locale ? { locale: args.locale } : {}),
+            ...(args.limit ? { limit: args.limit } : {}),
+          },
+          principal,
+        ),
       );
     },
   );
@@ -202,6 +207,10 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
       inputSchema: toolSchema('entries_query', () =>
         z.object({
           contentType: z.string().optional(),
+          trashed: z
+            .boolean()
+            .optional()
+            .describe('List only trashed entries instead of active entries'),
           limit: z.number().int().min(1).max(MAX_PAGE_LIMIT).optional(),
           cursor: z.string().optional().describe('nextCursor from the previous page'),
           skip: z
@@ -288,6 +297,7 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
         scopeOf(args),
         {
           contentTypeApiId: args.contentType,
+          archived: args.trashed,
           limit: args.limit,
           locale: args.locale,
           ...(filters.length ? { filters } : {}),
@@ -297,9 +307,12 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
           search: args.search,
           ...(args.cursor ? { cursor: args.cursor } : {}),
         },
-        principal.contentGrants
-          ? { readable: (type) => canAccessContentType(principal, 'read', type) }
-          : {},
+        {
+          locale: args.locale,
+          ...(principal.contentGrants
+            ? { readable: (type: string) => canAccessContentType(principal, 'read', type) }
+            : {}),
+        },
       );
       // Granular RBAC: drop entries of ungranted types, mask denied fields.
       return ok({
@@ -359,12 +372,21 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
     'entries_get',
     {
       description: 'Get a single entry (current/draft version) by id.',
-      inputSchema: toolSchema('entries_get', () => z.object({ id: z.string(), ...scopeArgs })),
+      inputSchema: toolSchema('entries_get', () =>
+        z.object({
+          id: z.string(),
+          locale: z
+            .string()
+            .optional()
+            .describe('Resolve fields to one locale, following configured fallbacks'),
+          ...scopeArgs,
+        }),
+      ),
       annotations: { readOnlyHint: true },
     },
     async (args) => {
       guard(SCOPES.previewRead, scopeOf(args));
-      const entry = await getPreviewEntry(ctx, scopeOf(args), args.id);
+      const entry = await getPreviewEntry(ctx, scopeOf(args), args.id, { locale: args.locale });
       authorizeContent(principal, 'read', entry.contentType);
       return ok(
         withAuthorIdsFor(principal, {
