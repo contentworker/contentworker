@@ -157,6 +157,43 @@ describe('the sitemap over Delivery', () => {
     expect(xml).toMatch(/<lastmod>\d{4}-\d\d-\d\dT/);
   });
 
+  it('serves every visible URL from the child files named by the HTTP sitemap index', async () => {
+    const { app, wired, hello } = await setup();
+    const entries = wired.ctx.store.entries;
+    const sample = await entries.getPublished(scope, hello);
+    if (!sample) throw new Error('expected the published article');
+    const base = 'https://example.test/docs';
+    const expected = [base + '/blog/hello', base + '/people/ada'];
+    for (let i = 0; i < 5000; i++) {
+      const slug = 'indexed-' + i;
+      await entries.putPublished(scope, {
+        ...sample,
+        entryId: slug,
+        fields: { slug: { 'en-US': slug } },
+      });
+      expected.push(base + '/blog/' + slug);
+    }
+    const endpoint = D + '/sitemap.xml?base=' + encodeURIComponent(base);
+    const locs = (xml: string) =>
+      [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]!);
+    const root = await app.request(endpoint, { headers: cda });
+    const children = locs(await root.text());
+    expect(children).toHaveLength(2);
+    const actual: string[] = [];
+    for (const child of children) {
+      const url = new URL(child);
+      expect(url.origin + url.pathname).toBe(base + '/sitemap.xml');
+      const token = url.searchParams.get('page');
+      expect(token).toBeTruthy();
+      const response = await app.request(endpoint + '&page=' + encodeURIComponent(token!), {
+        headers: cda,
+      });
+      expect(response.headers.get('content-type')).toContain('application/xml');
+      actual.push(...locs(await response.text()));
+    }
+    expect(actual.sort()).toEqual(expected.sort());
+  });
+
   it('refuses the XML without an absolute http(s) base', async () => {
     const { app } = await setup();
     for (const q of [
@@ -194,6 +231,12 @@ describe('the sitemap over Delivery', () => {
       ).items.flatMap((e) => e.urls.map((u) => u.path));
     expect(await paths('')).toContain('/blog/copy');
     expect(await paths('?base=https://www.example.com')).not.toContain('/blog/copy');
+    const management = await json<{ items: { urls: { path: string }[] }[] }>(
+      await app.request(`${M}/sitemap?base=https://www.example.com`, { headers: admin }),
+    );
+    expect(management.items.flatMap((e) => e.urls.map((u) => u.path))).toEqual(
+      await paths('?base=https://www.example.com'),
+    );
   });
 
   it('shows a key limited to some content types only theirs, and needs a key', async () => {

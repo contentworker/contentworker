@@ -274,6 +274,8 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   share_link_revoke: [SCOPES.contentPublish],
   share_links_list: [SCOPES.contentPublish],
   singleton_get: [SCOPES.deliveryRead, SCOPES.previewRead],
+  delivered_sitemap_list: [SCOPES.deliveryRead],
+  delivered_sitemap_xml: [SCOPES.deliveryRead],
   sitemap_list: [SCOPES.previewRead],
   space_create: [SCOPES.spaceAdmin],
   space_export_analyze: [SCOPES.contentManage],

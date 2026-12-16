@@ -202,9 +202,12 @@ const DOCS = {
     }),
   getSitemapXml: () =>
     doc('Delivery', 'Get the XML sitemap', {
+      ok: z.string(),
+      okMediaType: 'application/xml',
+      requiredQuery: ['base'],
       okDescription:
         'application/xml: a sitemaps.org urlset of absolute URLs (`base` + path) with lastmod ' +
-        'and hreflang alternates, or, past one file’s 50,000 URLs, a sitemap index of pages at ' +
+        'and hreflang alternates, or an index when the entries span multiple files (up to 5,000 entries and 50,000 URLs per file) at ' +
         '`<base>/sitemap.xml?page=…`. Serve it at the site’s own /sitemap.xml by proxying here ' +
         'with the query string.',
       query: {

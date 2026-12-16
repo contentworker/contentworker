@@ -19,10 +19,12 @@ export function doc(
   summary: string,
   opts: {
     ok?: AnySchema;
+    okMediaType?: string;
     okDescription?: string;
     status?: number;
     description?: string;
     query?: Record<string, string>;
+    requiredQuery?: readonly string[];
     /**
      * The schema the route parses its body with.
      *
@@ -44,7 +46,7 @@ export function doc(
           parameters: Object.entries(opts.query).map(([name, description]) => ({
             name,
             in: 'query' as const,
-            required: false,
+            required: opts.requiredQuery?.includes(name) ?? false,
             schema: { type: 'string' as const },
             description,
           })),
@@ -75,7 +77,9 @@ export function doc(
     responses: {
       [status]: {
         description: opts.okDescription ?? 'Success',
-        ...(opts.ok ? { content: { 'application/json': { schema: resolver(opts.ok) } } } : {}),
+        ...(opts.ok
+          ? { content: { [opts.okMediaType ?? 'application/json']: { schema: resolver(opts.ok) } } }
+          : {}),
       },
       401: {
         description: 'Missing or invalid bearer token',

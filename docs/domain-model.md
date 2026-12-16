@@ -1201,7 +1201,8 @@ page's first>`, the first page open at its start and the last at its end), so an
 after the index was read still lands in a page. A key with content grants sees only the types it may
 read, and never a type whose pattern names a field it may not read; a type whose `Seo` field it may
 not read is listed as if it had none (no `noindex` or canonical exclusions, which would reveal the
-field's values).
+field's values). If a range has grown past the file’s entry budget by the time it is read, Delivery
+returns 409 so the caller can fetch the current index.
 
 ## Menus
 

@@ -1,5 +1,5 @@
 import type { FieldDefinition, Principal } from '@contentworker/domain';
-import { ValidationError } from '@contentworker/domain';
+import { SITEMAP_MAX_URLS, ValidationError } from '@contentworker/domain';
 import type { DeliveryReadRequest } from '@contentworker/ports';
 import { FixedClock, InMemoryContentStore, SequenceIdGenerator } from '@contentworker/test-kit';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -338,6 +338,33 @@ describe('deliveredSitemapFile', () => {
     };
     expect(await entriesOf(`${ids[2]},${ids[4]}`)).toEqual([ids[2], ids[3]]);
     expect(await entriesOf(`${ids[4]},`)).toEqual([ids[4]]);
+  });
+
+  it('asks for a fresh index when new publications overflow an old page range', async () => {
+    await defineType('article', { urlPattern: '/blog/{slug}' });
+    await page('article', 'hello');
+    const reads = deliveryReads(ctx);
+    const size = SITEMAP_MAX_URLS / 2; // The fixture has two locales.
+    await expect(
+      deliveredSitemapFile(ctx, scope, 'a,', {
+        reads: {
+          async read(scope, request) {
+            const result = await reads.read(scope, request);
+            if (!request.sitemap) return result;
+            const row = result.sitemap?.items[0];
+            if (!row) throw new Error('expected a published row');
+            const rows = Array.from(
+              { length: Math.min(size + 1, request.sitemap.limit) },
+              (_, i) => ({
+                ...row,
+                entryId: `t-${i}`,
+              }),
+            );
+            return { sitemap: { items: rows } };
+          },
+        },
+      }),
+    ).rejects.toThrow('Fetch the sitemap index again');
   });
 
   it('still lists an older draft published after the index was read', async () => {

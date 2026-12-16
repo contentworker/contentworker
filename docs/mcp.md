@@ -89,6 +89,8 @@ See [Auth & RBAC](./auth-and-rbac.md#oauth-21-for-mcp-clients).
 
 ## Tools
 
+Delivery readers can page through sitemap JSON with `delivered_sitemap_list` or get crawler XML with `delivered_sitemap_xml`. XML requires the site’s `base`. Pass an index’s `page` token to read a child file.
+
 Delivery readers can list enabled redirects with `delivered_redirects_list` and match a path and locale with `delivered_redirect_resolve`.
 
 Delivery readers can list menus with `delivered_menus_list` and resolve one by handle and locale with `delivered_menu_get`.
