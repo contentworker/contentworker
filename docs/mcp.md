@@ -95,6 +95,21 @@ Delivery readers can list menus with `delivered_menus_list` and resolve one by h
 
 A Delivery reader can use `delivered_collection_get` to read ordered published assets with locale and cursor support.
 
+A token with `delivery:read` can inspect published site data using these tools.
+
+- `delivered_routes_list` lists URL patterns of readable published types.
+- `delivered_entries_list` takes the REST query string in `query`, including repeated filters.
+  `delivered_entry_get` takes `id`, optional `locale`, `include` and `select`.
+- `delivered_assets_list` pages through published files with `cursor`, `limit` and the Delivery
+  filters. `delivered_asset_get` takes an asset ID. Keys with content grants receive an empty
+  list and cannot read individual assets.
+- `delivered_tags_list` and `delivered_concepts_list` return localized terms. Use
+  `delivered_tag_get` or `delivered_concept_get` to look up a slug. Use `scheme` to narrow
+  concepts. Counts include only readable published entries and can be filtered by `contentType`.
+
+With `search:read`, call `delivered_search` with `query`, optional `topK` and a `mode` of
+`hybrid` (default), `lexical` or `semantic`. Results use the locales enabled for Delivery.
+
 The server registers the tools in `packages/http/src/mcp/tools/<area>.ts` in `TOOL_AREAS` order. Each calls `authorize` before delegating to the same use-case as the HTTP route. Every
 tool that changes nothing carries `readOnlyHint: true`, which is also what keeps it out of the
 audit trail.

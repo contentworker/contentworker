@@ -154,6 +154,50 @@ describe('taxonomy tools (MCP), on the HTTP routes’ use-cases', () => {
     expect((await call('taxonomy_repair')).body).toEqual({ slugsAssigned: 0 });
   });
 
+  it('delivers localized term lists and slug lookups with published counts limited by grants', async () => {
+    const { ctx, deps } = await setup();
+    const manage = await connect(deps, admin);
+    const tag = (
+      await manage('taxonomy_create_tag', { name: 'Featured', labels: { de: 'Empfohlen' } })
+    ).body as { id: string };
+    const scheme = (await manage('taxonomy_create_scheme', { name: 'Topics' })).body as {
+      id: string;
+    };
+    const concept = (
+      await manage('taxonomy_create_concept', { schemeId: scheme.id, prefLabel: 'Cats' })
+    ).body as { id: string };
+    const { entry } = await createEntry(ctx, scope, {
+      contentTypeApiId: 'story',
+      fields: { title: { 'en-US': 'One' } },
+    });
+    await setEntryMetadata(ctx, scope, entry.id, { tags: [tag.id], concepts: [concept.id] });
+    await publishEntry(ctx, scope, entry.id);
+    const token: Principal = { spaceId: SPACE, kind: 'cda', scopes: [SCOPES.deliveryRead] };
+    const read = await connect(deps, token);
+    const limited = await connect(deps, {
+      ...token,
+      contentGrants: [{ contentTypeApiId: 'other', actions: ['read'] }],
+    });
+    for (const [term, slug, label, filters] of [
+      ['tag', 'featured', 'Empfohlen', { locale: 'de' }],
+      ['concept', 'cats', 'Cats', { scheme: scheme.id }],
+    ] as const) {
+      const item = { slug, label, count: 1, countsByContentType: { story: 1 } };
+      expect((await read(`delivered_${term}s_list`, filters)).body).toMatchObject({
+        items: [item],
+      });
+      expect((await read(`delivered_${term}_get`, { ...filters, slug })).body).toMatchObject(item);
+      expect((await limited(`delivered_${term}_get`, { ...filters, slug })).body).toMatchObject({
+        count: 0,
+        countsByContentType: {},
+      });
+      expect((await read(`delivered_${term}_get`, { slug: 'missing' })).isError).toBe(true);
+    }
+    expect((await read('delivered_concepts_list', { scheme: 'elsewhere' })).body).toEqual({
+      items: [],
+    });
+  });
+
   it('needs content:manage to change the vocabulary, and audits only the writes', async () => {
     const { deps } = await setup();
     const call = await connect(deps, reader);
