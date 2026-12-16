@@ -1231,8 +1231,9 @@ const workflowDraftFields = {
 export const workflowDraftBody = z.object({ name: zShort.optional(), ...workflowDraftFields });
 /** `POST /workflows`: legacy `{name, steps}` (published as v1) or a graph draft. */
 export const createWorkflowBody = z.union([
-  workflowBody,
-  z.object({ name: zShort, ...workflowDraftFields }),
+  // A malformed steps payload must not fall through to a name-only draft.
+  workflowBody.strict(),
+  z.strictObject({ name: zShort, ...workflowDraftFields }),
 ]);
 export const validateWorkflowBody = z.object({ graph: z.unknown() });
 export const workflowCopilotBody = z.object({

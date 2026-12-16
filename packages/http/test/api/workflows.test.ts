@@ -116,6 +116,22 @@ describe('workflow routes', () => {
     pageEntryId = (page.body.entry as Json).id as string;
   });
 
+  it('rejects malformed steps and mixed draft requests without writing a workflow', async () => {
+    const before = (await call('GET', '/workflows')).body;
+    for (const body of [
+      { name: 'Bad', steps: [{ id: 'missing-scope' }] },
+      {
+        name: 'Mixed',
+        steps: [{ id: 'draft', name: 'Draft', requiredScope: 'content:write' }],
+        graph: reviewGraph(),
+      },
+    ]) {
+      const result = await call('POST', '/workflows', body);
+      expect(result.status).toBe(422);
+    }
+    expect((await call('GET', '/workflows')).body).toEqual(before);
+  });
+
   it('keeps the legacy steps create and publishes it as version 1', async () => {
     const res = await call('POST', '/workflows', {
       name: 'Legacy',
@@ -127,6 +143,23 @@ describe('workflow routes', () => {
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ name: 'Legacy', latestVersion: 1 });
     expect((res.body.steps as unknown[]).length).toBe(2);
+    const workflowId = res.body.id;
+    const path = `/entries/${entryId}/workflow`;
+    expect((await call('GET', `/workflows/${workflowId}`, undefined, cpa)).body).toEqual(res.body);
+    expect(
+      (await call('POST', `${path}/transition`, { workflowId, toStepId: 'review' })).body,
+    ).toMatchObject({ currentStepId: 'review' });
+    expect((await call('GET', path, undefined, cpa)).body).toEqual({
+      entryId,
+      workflowId,
+      currentStepId: 'review',
+    });
+    expect((await call('DELETE', `/workflows/${workflowId}`, undefined, cpa)).status).toBe(403);
+    expect((await call('DELETE', `/workflows/${workflowId}`)).status).toBe(204);
+    expect((await call('GET', path, undefined, cpa)).body).toBeNull();
+    expect(
+      (await call('GET', `/workflows/${workflowId}/versions/1`, undefined, cpa)).body,
+    ).toMatchObject({ version: 1 });
   });
 
   it('creates a draft, saves it, validates, publishes and lists versions', async () => {
@@ -340,6 +373,17 @@ describe('workflow routes', () => {
     const token = ((await key.json()) as Json).token;
     const editor = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
+    await harness.drive(pageRun);
+    await harness.drive(postRun);
+    const firstRun = await call('GET', '/workflow-runs?limit=1', undefined, editor);
+    expect(firstRun.body.items).toMatchObject([{ id: postRun }]);
+    const firstTask = await call(
+      'GET',
+      '/workflow-tasks?status=pending&limit=1',
+      undefined,
+      editor,
+    );
+    expect(firstTask.body.items).toMatchObject([{ runId: postRun }]);
     const listed = await call('GET', '/workflow-runs', undefined, editor);
     expect((listed.body.items as Json[]).map((r) => r.id)).toEqual([postRun]);
     expect((await call('GET', `/workflow-runs/${pageRun}`, undefined, editor)).status).toBe(403);

@@ -622,7 +622,15 @@ export interface WorkflowGraphRepo {
   listPublishGates(scope: Scope): Promise<PublishGate[]>;
 }
 
+// Apply before sorting and limiting runs or tasks. An empty include list
+// allows nothing. An exclude list represents exceptions to a wildcard grant.
+export interface WorkflowTypeFilter {
+  readonly mode: 'include' | 'exclude';
+  readonly types: readonly string[];
+}
+
 export interface WorkflowRunQuery {
+  readonly typeFilter?: WorkflowTypeFilter;
   readonly entryId?: string;
   readonly workflowId?: string;
   readonly status?: WorkflowRunStatus;
@@ -664,6 +672,7 @@ export interface WorkflowRunRepo {
 }
 
 export interface WorkflowTaskQuery {
+  readonly typeFilter?: WorkflowTypeFilter;
   readonly status?: WorkflowTaskStatus;
   readonly runId?: string;
   readonly entryId?: string;

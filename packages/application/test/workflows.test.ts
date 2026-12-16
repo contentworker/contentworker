@@ -91,6 +91,17 @@ describe('workflows', () => {
     });
   });
 
+  it('hides stale steps even if a pinned run writes one after deletion', async () => {
+    const { entry } = await seedEntry(ctx);
+    const wf = await defineWorkflow(ctx, scope, { name: 'Editorial', steps: STEPS });
+    await deleteWorkflow(ctx, scope, wf.id);
+    const state = { entryId: entry.id, workflowId: wf.id, currentStepId: 'review' };
+    await ctx.store.workflows.saveState(scope, state);
+    expect(await getEntryWorkflowState(ctx, scope, entry.id)).toBeNull();
+    expect(await ctx.store.workflows.getState(scope, entry.id)).toEqual(state);
+    expect(await getWorkflowVersion(ctx, scope, wf.id, 1)).toMatchObject({ version: 1 });
+  });
+
   it('forbids entering a step whose required scope the caller lacks', async () => {
     const entry = await seedEntry(ctx);
     const wf = await defineWorkflow(ctx, scope, { name: 'Editorial', steps: [...STEPS] });

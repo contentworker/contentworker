@@ -452,7 +452,11 @@ export async function getEntryWorkflowState(
   scope: Scope,
   entryId: string,
 ): Promise<EntryWorkflowState | null> {
-  return ctx.store.workflows.getState(scope, entryId);
+  const state = await ctx.store.workflows.getState(scope, entryId);
+  // Pinned runs can still write a stage after deletion. Only a live definition
+  // offers a step an entry can transition from, even for older stored states.
+  if (!state || !(await ctx.store.workflows.getDefinition(scope, state.workflowId))) return null;
+  return state;
 }
 
 export interface TransitionInput {

@@ -148,8 +148,71 @@ describe('MCP workflow tools', () => {
     ]) {
       expect(byName.get(name)?.annotations, name).toBeDefined();
     }
+    for (const name of [
+      'workflow_get',
+      'workflow_task_get',
+      'workflow_settings_get',
+      'workflow_entry_state',
+    ]) {
+      expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(true);
+    }
+    expect(byName.get('workflow_delete')?.annotations?.destructiveHint).toBe(true);
+    expect(byName.get('workflow_define_steps')?.annotations?.readOnlyHint).toBe(false);
     expect(byName.get('workflow_run_list')?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get('workflow_run_cancel')?.annotations?.destructiveHint).toBe(true);
+  });
+
+  it('defines steps, reads the current stage and deletes only the definition', async () => {
+    const admin = await connect(ADMIN);
+    const reader = await connect(READER);
+    const writer = await connect(WRITER);
+    const blocked = await connect({ ...READER, contentGrants: [] });
+    const input = {
+      name: 'Steps',
+      steps: [
+        { id: 'draft', name: 'Draft', requiredScope: 'content:write' },
+        { id: 'approved', name: 'Approved', requiredScope: 'content:publish' },
+      ],
+    };
+    expect((await reader.call('workflow_define_steps', input)).error).toBeDefined();
+    expect(
+      (await admin.call('workflow_define_steps', { ...input, steps: [] })).error,
+    ).toBeDefined();
+    expect(await reader.call('workflow_list')).toEqual([]);
+    const wf = await admin.call('workflow_define_steps', input);
+    const workflowId = wf.id;
+    expect(wf).toMatchObject({ name: input.name, latestVersion: 1 });
+    expect(await reader.call('workflow_get', { workflowId })).toEqual(wf);
+    expect(await reader.call('workflow_entry_state', { entryId })).toBeNull();
+    expect((await blocked.call('workflow_entry_state', { entryId })).error).toBeDefined();
+    const args = { workflowId, entryId, toStepId: 'draft' };
+    expect(await writer.call('workflow_transition', args)).toMatchObject({
+      currentStepId: 'draft',
+    });
+    expect(
+      (await writer.call('workflow_transition', { ...args, toStepId: 'approved' })).error,
+    ).toBeDefined();
+    expect(await reader.call('workflow_entry_state', { entryId })).toEqual({
+      entryId,
+      workflowId,
+      currentStepId: 'draft',
+    });
+    expect((await writer.call('workflow_delete', { workflowId })).error).toBeDefined();
+    expect(await admin.call('workflow_delete', { workflowId })).toEqual({ deleted: workflowId });
+    const audit = await deps.ctx.store.audit.list(SPACE, {});
+    for (const action of ['MCP workflow_define_steps', 'MCP workflow_delete']) {
+      expect(audit.find((row) => row.action === action)).toMatchObject({
+        targetId: workflowId,
+        targetType: 'workflow',
+        environmentId: 'main',
+      });
+    }
+    expect((await reader.call('workflow_get', { workflowId })).error).toBeDefined();
+    expect(await reader.call('workflow_entry_state', { entryId })).toBeNull();
+    expect(await reader.call('workflow_versions', { workflowId, version: 1 })).toMatchObject({
+      version: 1,
+      name: 'Steps',
+    });
   });
 
   it('counts what waits in Approvals, read-only, as the caller’s lists show it', async () => {
@@ -260,6 +323,11 @@ describe('MCP workflow tools', () => {
     })) as unknown as Json[];
     expect(task).toMatchObject({ kind: 'approval' });
 
+    expect(await reader.call('workflow_task_get', { taskId: task?.id })).toEqual(task);
+    const blocked = await connect({ ...READER, contentGrants: [] });
+    expect((await blocked.call('workflow_task_get', { taskId: task?.id })).error).toBeDefined();
+    expect((await reader.call('workflow_task_get', { taskId: 'missing' })).error).toBeDefined();
+
     // The starter can't approve their own run; an editor can.
     const own = await writer.call('workflow_task_decide', {
       taskId: task?.id,
@@ -313,6 +381,9 @@ describe('MCP workflow tools', () => {
       (await (await connect(EDITOR)).call('workflow_settings_set', { separateDuties: false }))
         .error,
     ).toMatch(/space:admin/);
+    expect(await (await connect(READER)).call('workflow_settings_get')).toEqual({
+      separateDuties: true,
+    });
   });
 
   it('refuses entries_publish of a gated entry, for an admin too, while its run publishes', async () => {
