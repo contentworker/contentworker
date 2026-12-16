@@ -1,13 +1,16 @@
 import type { AppContext } from '@contentworker/application';
 import {
+  bulkCreateEntries,
   createContentType,
   createEntry,
   createSpace,
+  getReverseReferences,
   listPreviewEntries,
   listPublishedEntries,
   publishContentType,
   publishEntry,
   SYSTEM_CALLER,
+  unpublishEntry,
   updateContentType,
   updateEntry,
 } from '@contentworker/application';
@@ -44,6 +47,62 @@ const embed = (id: string) => ({
   nodeType: 'document',
   data: {},
   content: [{ nodeType: 'embedded-entry-block', data: { target: link(id) }, content: [] }],
+});
+
+it('persists successful bulk drafts and changes reverse links with publication events', async () => {
+  const spaceId = `bulk-${crypto.randomUUID()}`;
+  const scope = { spaceId, environmentId: 'main' };
+  const store = createD1Store(testDb);
+  const ctx: AppContext = { store, clock, ids: seqIds(spaceId) };
+  await createSpace(ctx, { spaceId, name: 'Links', defaultLocale: 'en-US' });
+  await createContentType(ctx, SYSTEM_CALLER, scope, {
+    apiId: 'post',
+    name: 'Post',
+    displayField: 'title',
+    fields: [
+      field({ apiId: 'title', type: 'Symbol', required: true }),
+      field({ apiId: 'related', type: 'Link', linkType: 'Entry', position: 1 }),
+    ],
+  });
+  await publishContentType(ctx, scope, 'post');
+  const { entry: target } = await createEntry(ctx, scope, {
+    contentTypeApiId: 'post',
+    fields: { title: { 'en-US': 'Target' } },
+  });
+  await publishEntry(ctx, scope, target.id);
+  const fields = { title: { 'en-US': 'Source' }, related: { 'en-US': link(target.id) } };
+  const batch = await bulkCreateEntries(ctx, scope, [
+    { contentTypeApiId: 'post', fields: {} },
+    { contentTypeApiId: 'post', fields },
+  ]);
+  expect(batch).toMatchObject({
+    succeeded: 1,
+    failed: 1,
+    results: [{ id: '#0', ok: false }, { ok: true }],
+  });
+  const id = batch.results[1]!.id;
+  expect(await store.entries.list(scope, {})).toHaveLength(2);
+  expect(await store.entries.get(scope, id)).toMatchObject({ entry: { status: 'draft' }, fields });
+  // Inspect persisted rows directly. readPending would lease them between assertions.
+  const changes = async () => {
+    const rows = await testDb
+      .prepare(
+        "SELECT json_extract(payload, '$.type') AS event FROM outbox WHERE json_extract(payload, '$.entryId') = ? AND json_extract(payload, '$.scope.spaceId') = ? AND json_extract(payload, '$.scope.environmentId') = ? ORDER BY rowid",
+      )
+      .bind(id, scope.spaceId, scope.environmentId)
+      .all<{ event: string }>();
+    return rows.results.map((row) => row.event);
+  };
+  expect(await changes()).toEqual([]);
+  expect(await getReverseReferences(ctx, scope, target.id)).toEqual([]);
+  await publishEntry(ctx, scope, id);
+  expect(await changes()).toEqual(['entry.published']);
+  expect(await getReverseReferences(ctx, scope, target.id)).toEqual([
+    { fromEntryId: id, fromField: 'related', toId: target.id, toType: 'Entry' },
+  ]);
+  await unpublishEntry(ctx, scope, id);
+  expect(await changes()).toEqual(['entry.published', 'entry.unpublished']);
+  expect(await getReverseReferences(ctx, scope, target.id)).toEqual([]);
 });
 
 /** How many people the posts link to; the refIn lists cross the 100-parameter cap. */
