@@ -49,15 +49,25 @@ export function semanticsRoutes(deps: AuthDeps): Hono<AuthVars> {
       }),
     });
   });
-  app.get(`${BASE}/entries/:id/embedding`, requireScope(SCOPES.searchRead), async (c) => {
-    const type = await authorizeEntryRead(c, c.req.param('id'));
-    return c.json(
-      await getEntryEmbedding(rag, ctx, scopeOf(c), c.req.param('id'), {
-        locale: c.req.query('locale'),
-        unreadable: deniedFieldsFor(c.get('principal'), type),
-      }),
-    );
-  });
+  app.get(
+    `${BASE}/entries/:id/embedding`,
+    doc('AI & agents', 'Embed the readable text of a current entry', {
+      ok: entryDocs.embedding,
+      query: {
+        locale: 'Text locale. An entry without text in that locale returns an empty vector.',
+      },
+    }),
+    requireScope(SCOPES.searchRead),
+    async (c) => {
+      const type = await authorizeEntryRead(c, c.req.param('id'));
+      return c.json(
+        await getEntryEmbedding(rag, ctx, scopeOf(c), c.req.param('id'), {
+          locale: c.req.query('locale'),
+          unreadable: deniedFieldsFor(c.get('principal'), type),
+        }),
+      );
+    },
+  );
   app.get(
     `${BASE}/search/index`,
     doc('AI & agents', 'Report lexical search index health', {

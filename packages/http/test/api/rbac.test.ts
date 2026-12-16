@@ -111,6 +111,33 @@ describe('granular RBAC over HTTP', () => {
     editor = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   });
 
+  it('preflights every bulk draft before writing and returns persisted IDs for successful items', async () => {
+    const item = { contentTypeApiId: 'post', fields: { title: { 'en-US': 'Bulk draft' } } };
+    const create = (items: unknown[]) =>
+      app.request(`${M}/bulk/entries`, {
+        method: 'POST',
+        headers: editor,
+        body: JSON.stringify({ items }),
+      });
+    expect((await create([item, { ...item, contentTypeApiId: 'page' }])).status).toBe(403);
+    const list = async () =>
+      (await (
+        await app.request('/preview/s1/main/entries?content_type=post&fields.title=Bulk%20draft', {
+          headers: editor,
+        })
+      ).json()) as { items: { id: string }[] };
+    expect((await list()).items).toEqual([]);
+    const res = await create([
+      item,
+      { contentTypeApiId: 'post', fields: { title: { 'en-US': 42 } } },
+    ]);
+    const summary = (await res.json()) as { results: { id: string }[] };
+    expect(summary).toMatchObject({ succeeded: 1, failed: 1 });
+    expect((await list()).items).toMatchObject([
+      { id: summary.results[0]?.id, status: 'draft', fields: item.fields },
+    ]);
+  });
+
   it('allows granted writes and rejects ungranted types and fields', async () => {
     const ok = await app.request(`${M}/entries`, {
       method: 'POST',

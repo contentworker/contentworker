@@ -7,8 +7,10 @@ import {
   findDuplicates,
   getContentType,
   getDeliveredSingleton,
+  getEntryEmbedding,
   getPreviewEntry,
   getPreviewSingleton,
+  getReverseReferences,
   getSchedulerStatus,
   getSearchReindexJob,
   imageSearchFor,
@@ -494,11 +496,53 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
   );
 
   server.registerTool(
+    'entries_reverse_references',
+    {
+      description:
+        'List published links to this entry, including the referring entry ID and field.',
+      inputSchema: toolSchema('entries_reverse_references', () =>
+        z.object({ id: z.string(), ...scopeArgs }),
+      ),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.previewRead, scope);
+      await authorizeEntryRead(scope, args.id);
+      return ok({ items: await getReverseReferences(ctx, scope, args.id) });
+    },
+  );
+
+  server.registerTool(
+    'content_embedding',
+    {
+      description:
+        'Embed the readable text of a current entry for one locale. Returns the model, dimensions and vector.',
+      inputSchema: toolSchema('content_embedding', () =>
+        z.object({ id: z.string(), locale: z.string().optional(), ...scopeArgs }),
+      ),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.searchRead, scope);
+      const type = await authorizeEntryRead(scope, args.id);
+      return ok(
+        await getEntryEmbedding(rag, ctx, scope, args.id, {
+          locale: args.locale,
+          unreadable: deniedFieldsFor(principal, type),
+        }),
+      );
+    },
+  );
+
+  server.registerTool(
     'content_related',
     {
       description: 'Find entries semantically related to a given entry (vector similarity).',
       inputSchema: toolSchema('content_related', () =>
         z.object({
+          locale: z.string().optional(),
           id: z.string(),
           topK: z.number().int().positive().optional(),
           ...scopeArgs,
@@ -513,6 +557,7 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
       return ok(
         await relatedEntries(rag, ctx, scopeOf(args), args.id, {
           topK: args.topK,
+          locale: args.locale,
           unreadable: deniedFieldsFor(principal, type),
         }),
       );
@@ -525,6 +570,7 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
       description: 'Detect near-duplicate entries for a given entry (high similarity threshold).',
       inputSchema: toolSchema('content_duplicates', () =>
         z.object({
+          locale: z.string().optional(),
           id: z.string(),
           threshold: z.number().min(0).max(1).optional(),
           ...scopeArgs,
@@ -538,6 +584,7 @@ export function registerReadTools(server: McpServer, t: ToolContext): void {
       return ok(
         await findDuplicates(rag, ctx, scopeOf(args), args.id, {
           threshold: args.threshold,
+          locale: args.locale,
           unreadable: deniedFieldsFor(principal, type),
         }),
       );

@@ -2,6 +2,24 @@ import { z } from 'zod';
 import { aiProjectUse } from './ai-projects';
 import { blockLock } from './block-locks';
 
+export const reverseReferences = z.object({
+  items: z.array(
+    z.object({
+      fromEntryId: z.string(),
+      fromField: z.string(),
+      toId: z.string(),
+      toType: z.enum(['Entry', 'Asset']),
+    }),
+  ),
+});
+export const embedding = z.object({
+  entryId: z.string(),
+  locale: z.string().optional(),
+  modelId: z.string(),
+  dimensions: z.int(),
+  vector: z.array(z.number()),
+});
+
 export const localizedValue = z
   .record(z.string().describe('BCP-47 locale tag'), z.unknown())
   .describe('Localized value: locale → value (non-localized fields use the default locale)');

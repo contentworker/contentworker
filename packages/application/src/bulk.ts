@@ -1,4 +1,11 @@
-import { type EntryFields, type Scope, ValidationError } from '@contentworker/domain';
+import {
+  assertWritableFields,
+  authorizeContent,
+  deniedFieldsFor,
+  type Principal,
+  type Scope,
+  ValidationError,
+} from '@contentworker/domain';
 import type { AppContext } from './context';
 import { type CreateEntryInput, createEntry } from './entries';
 import { publishEntriesTx, publishEntry, unpublishEntriesTx, unpublishEntry } from './publishing';
@@ -101,13 +108,23 @@ export async function bulkCreateEntries(
   ctx: AppContext,
   scope: Scope,
   items: readonly CreateEntryInput[],
+  principal?: Principal,
 ): Promise<BulkSummary> {
   assertBatch(items.length);
+  // A grant failure anywhere must refuse the request before its first draft is saved.
+  if (principal) {
+    for (const item of items) {
+      authorizeContent(principal, 'write', item.contentTypeApiId);
+      assertWritableFields(principal, item.contentTypeApiId, item.fields);
+    }
+  }
   const results: BulkItemResult[] = [];
   for (let i = 0; i < items.length; i++) {
-    const item = items[i] as { contentTypeApiId: string; fields: EntryFields };
+    const item = items[i]!;
     try {
-      const { entry } = await createEntry(ctx, scope, item);
+      const { entry } = await createEntry(ctx, scope, item, {
+        unreadable: principal ? deniedFieldsFor(principal, item.contentTypeApiId) : [],
+      });
       results.push({ id: entry.id, ok: true });
     } catch (e) {
       results.push({ id: `#${i}`, ok: false, error: e instanceof Error ? e.message : String(e) });

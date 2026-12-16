@@ -1,4 +1,4 @@
-import { ValidationError } from '@contentworker/domain';
+import { ForbiddenError, SCOPES, ValidationError } from '@contentworker/domain';
 import { FixedClock, InMemoryContentStore, SequenceIdGenerator } from '@contentworker/test-kit';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -44,6 +44,19 @@ describe('bulk entry actions', () => {
   beforeEach(async () => {
     ({ ctx } = setup());
     await seed(ctx);
+  });
+
+  it('checks every type grant before creating the first draft', async () => {
+    const item = { contentTypeApiId: 'post', fields: { title: { 'en-US': 'One' } } };
+    await expect(
+      bulkCreateEntries(ctx, scope, [item, { ...item, contentTypeApiId: 'other' }], {
+        kind: 'cma',
+        spaceId: scope.spaceId,
+        scopes: [SCOPES.contentWrite],
+        contentGrants: [{ contentTypeApiId: 'post', actions: ['write'] }],
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await ctx.store.entries.list(scope, {})).toEqual([]);
   });
 
   it('publishes many entries and reports per-item success', async () => {

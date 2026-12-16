@@ -9,7 +9,9 @@ import {
   createTask,
   getEntry,
   publishContentType,
+  publishEntry,
   SYSTEM_CALLER,
+  unpublishEntry,
   updateContentType,
 } from '@contentworker/application';
 import { type FieldDefinition, type Principal, SCOPES } from '@contentworker/domain';
@@ -24,7 +26,7 @@ import {
   StubAIProvider,
 } from '@contentworker/test-kit';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { McpDeps } from '../../src/mcp/deps';
 import { buildServer } from '../../src/mcp/server';
 
@@ -110,8 +112,114 @@ async function setup(principal: Principal = writer) {
     const text = r.content?.find((c) => c.type === 'text')?.text ?? 'null';
     return { isError: r.isError === true, text };
   };
-  return { ctx, id: entry.id, call, model };
+  return { ctx, id: entry.id, call, model, embeddings: deps.rag.embeddings };
 }
+
+describe('entry management over MCP', () => {
+  it('persists only valid drafts and refuses the entire batch for a denied field', async () => {
+    const { ctx, call } = await setup({
+      ...writer,
+      contentGrants: [
+        {
+          contentTypeApiId: 'listing',
+          actions: ['read', 'write'],
+          deniedFields: ['internalNotes'],
+        },
+      ],
+    });
+    const item = {
+      contentTypeApiId: 'listing',
+      fields: { title: { 'en-US': 'B' }, price: { 'en-US': 5 } },
+    };
+    const create = (items: unknown[]) => call('entries_bulk_create', { items });
+    const denied = await create([
+      item,
+      { ...item, fields: { ...item.fields, internalNotes: { 'en-US': 'no' } } },
+    ]);
+    expect(denied.isError).toBe(true);
+    expect(await ctx.store.entries.list(scope, {})).toHaveLength(1);
+    const res = await create([
+      item,
+      { contentTypeApiId: 'listing', fields: { price: { 'en-US': 'wrong' } } },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    const summary = JSON.parse(res.text);
+    expect(summary).toMatchObject({
+      action: 'create',
+      succeeded: 1,
+      failed: 1,
+      results: [{ ok: true }, { ok: false, id: '#1' }],
+    });
+    expect(await getEntry(ctx, scope, summary.results[0].id)).toMatchObject({
+      entry: { status: 'draft' },
+      fields: item.fields,
+    });
+    expect(await ctx.store.entries.list(scope, {})).toHaveLength(2);
+    expect((await create([])).isError).toBe(true);
+  });
+
+  it('shows a published reverse link until unpublish and refuses an unreadable target', async () => {
+    const { ctx, call, id } = await setup();
+    const type = await ctx.store.contentTypes.get(scope, 'listing');
+    await updateContentType(ctx, SYSTEM_CALLER, scope, 'listing', {
+      fields: [
+        ...(type?.fields ?? []),
+        {
+          apiId: 'related',
+          name: 'Related',
+          localized: false,
+          required: false,
+          type: 'Link',
+          linkType: 'Entry',
+          position: 3,
+        } as FieldDefinition,
+      ],
+    });
+    await publishContentType(ctx, scope, 'listing');
+    await publishEntry(ctx, scope, id);
+    const source = await createEntry(ctx, scope, {
+      contentTypeApiId: 'listing',
+      fields: { price: { 'en-US': 1 }, related: { 'en-US': { id, linkType: 'Entry' } } },
+    });
+    const read = async () => JSON.parse((await call('entries_reverse_references', { id })).text);
+    expect(await read()).toEqual({ items: [] });
+    await publishEntry(ctx, scope, source.entry.id);
+    expect(await read()).toMatchObject({
+      items: [{ fromEntryId: source.entry.id, fromField: 'related', toId: id }],
+    });
+    await unpublishEntry(ctx, scope, source.entry.id);
+    expect(await read()).toEqual({ items: [] });
+    const denied = await setup(outsider);
+    expect((await denied.call('entries_reverse_references', { id: denied.id })).isError).toBe(true);
+  });
+
+  it('embeds only readable text and skips provider calls when the requested locale has no text', async () => {
+    const { call, id, embeddings } = await setup({
+      ...writer,
+      scopes: [...writer.scopes, SCOPES.searchRead],
+    });
+    const embed = vi.spyOn(embeddings, 'embed');
+    const res = await call('content_embedding', { id, locale: 'en-US' });
+    expect(res.isError, res.text).toBe(false);
+    const result = JSON.parse(res.text);
+    expect(result).toMatchObject({
+      entryId: id,
+      locale: 'en-US',
+      dimensions: 8,
+      modelId: 'local-hash-v1',
+    });
+    expect(result.vector).toHaveLength(8);
+    expect(embed.mock.calls[0]?.[0][0]).toContain('A');
+    expect(embed.mock.calls[0]?.[0][0]).not.toContain('secret');
+    for (const tool of ['content_related', 'content_duplicates', 'content_embedding']) {
+      const empty = await call(tool, { id, locale: 'de' });
+      expect(empty.isError, empty.text).toBe(false);
+      if (tool === 'content_embedding') expect(JSON.parse(empty.text).vector).toEqual([]);
+      else expect(JSON.parse(empty.text)).toEqual([]);
+    }
+    expect(embed).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('a restricted writer over MCP', () => {
   it('reads its own field rules by name, never the values, and is refused outside its space', async () => {
@@ -413,7 +521,7 @@ describe('a restricted writer over MCP', () => {
         ...outsider,
         scopes: [...outsider.scopes, SCOPES.searchRead],
       });
-      for (const tool of ['content_related', 'content_duplicates']) {
+      for (const tool of ['content_related', 'content_duplicates', 'content_embedding']) {
         const res = await call(tool, { id });
         expect(res.isError, tool).toBe(true);
         expect(res.text, tool).toContain('content:read:listing');
