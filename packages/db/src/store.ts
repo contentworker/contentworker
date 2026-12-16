@@ -36,6 +36,7 @@ import {
   type InstalledPlugin,
   isWebhookSendRequest,
   type LocaleSettings,
+  MAX_MENUS,
   type MemberInvite,
   type Menu,
   type ModerationHold,
@@ -7038,7 +7039,10 @@ function makeMenuRepo(x: Exec): MenuRepo {
         updatedAt: new Date(menu.updatedAt),
       };
       if (expected === undefined) {
-        await x.write(
+        await writeAll(x, [
+          db.insert(schema.guard).select(sql`SELECT (SELECT count(*) FROM ${t}
+            WHERE ${scopeFilter(t, scope)}) < ${MAX_MENUS} AS ok`),
+          db.delete(schema.guard),
           db.insert(t).values({
             spaceId: scope.spaceId,
             environmentId: scope.environmentId,
@@ -7046,7 +7050,7 @@ function makeMenuRepo(x: Exec): MenuRepo {
             createdAt: new Date(menu.createdAt),
             ...values,
           }),
-        );
+        ]);
         return;
       }
       const update = db

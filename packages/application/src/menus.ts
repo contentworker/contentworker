@@ -262,13 +262,11 @@ export async function createMenu(
   const description = checkMenuDescription(input.description);
   const items = checkMenuItems(input.items ?? [], () => ctx.ids.newId());
   const existing = await ctx.store.menus.all(scope);
-  // A cap on what an environment holds, not a guarantee under a race: two creates at once may
-  // both pass it, which costs a menu over, never a broken one.
-  if (existing.length >= MAX_MENUS) {
-    throw new ValidationError([
+  const full = () =>
+    new ValidationError([
       { field: 'handle', message: `An environment holds at most ${MAX_MENUS} menus` },
     ]);
-  }
+  if (existing.length >= MAX_MENUS) throw full();
   if (existing.some((m) => m.handle === handle)) {
     throw new ConflictError(`Another menu already has the handle "${handle}"`);
   }
@@ -284,7 +282,13 @@ export async function createMenu(
     createdAt: at,
     updatedAt: at,
   };
-  await commit(ctx, scope, menu, null);
+  try {
+    await commit(ctx, scope, menu, null);
+  } catch (error) {
+    // An insert's capacity guard can lose the last slot after the initial read.
+    if (error instanceof TransactionConflictError) throw full();
+    throw error;
+  }
   return menu;
 }
 

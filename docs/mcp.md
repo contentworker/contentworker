@@ -89,6 +89,8 @@ See [Auth & RBAC](./auth-and-rbac.md#oauth-21-for-mcp-clients).
 
 ## Tools
 
+Delivery readers can list menus with `delivered_menus_list` and resolve one by handle and locale with `delivered_menu_get`.
+
 A Delivery reader can use `delivered_collection_get` to read ordered published assets with locale and cursor support.
 
 The server registers the tools in `packages/http/src/mcp/tools/<area>.ts` in `TOOL_AREAS` order. Each calls `authorize` before delegating to the same use-case as the HTTP route. Every

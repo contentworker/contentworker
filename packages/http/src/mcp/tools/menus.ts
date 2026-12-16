@@ -3,6 +3,7 @@ import {
   deleteMenu,
   getDeliveredMenu,
   getMenu,
+  listDeliveredMenus,
   listMenus,
   moveMenuItem,
   previewMenu,
@@ -78,6 +79,39 @@ export function registerMenuTools(server: McpServer, t: ToolContext): void {
     description: z.string().max(MAX_MENU_DESCRIPTION_LENGTH).nullable().optional(),
     items: items.optional(),
   };
+
+  server.registerTool(
+    'delivered_menus_list',
+    {
+      description: 'List the environment’s navigation menus by handle as served by Delivery.',
+      inputSchema: toolSchema('delivered_menus_list', () => z.object({ ...scopeArgs })),
+      annotations: READ_ONLY,
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.deliveryRead, scope);
+      const items = await listDeliveredMenus(ctx, scope);
+      return ok({ items, total: items.length });
+    },
+  );
+  server.registerTool(
+    'delivered_menu_get',
+    {
+      description:
+        'Read a navigation menu by handle with its published links resolved for the locale.',
+      inputSchema: toolSchema('delivered_menu_get', () =>
+        z.object({ handle: z.string(), locale: z.string().optional(), ...scopeArgs }),
+      ),
+      annotations: READ_ONLY,
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.deliveryRead, scope);
+      return ok(
+        await getDeliveredMenu(ctx, scope, args.handle, { ...access, locale: args.locale }),
+      );
+    },
+  );
 
   server.registerTool(
     'menus_list',

@@ -33,6 +33,7 @@ import {
   type InstalledPlugin,
   inviteStatus,
   isWebhookSendRequest,
+  MAX_MENUS,
   type MemberInvite,
   type Menu,
   type ModerationHold,
@@ -3181,6 +3182,9 @@ export class InMemoryContentStore implements ContentStore {
       // As its unique index: one menu per handle.
       if (this.menusOf(scope).some((m) => m.handle === menu.handle && m.id !== menu.id)) {
         throw new ConflictError('A unique value is already taken');
+      }
+      if (expected === undefined && this.menusOf(scope).length >= MAX_MENUS) {
+        throw new TransactionConflictError();
       }
       this.menuData.set(key, menu);
     },

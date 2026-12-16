@@ -116,6 +116,19 @@ describe('menu tools (MCP), on the HTTP routes’ use-cases', () => {
     ).body as { id: string; revision: number };
     expect(made.revision).toBe(1);
     expect((await call('menus_list')).body).toMatchObject({ total: 1, items: [{ itemCount: 2 }] });
+    const delivery = await connect(deps, {
+      spaceId: SPACE,
+      kind: 'cda',
+      scopes: [SCOPES.deliveryRead],
+    });
+    expect((await delivery('delivered_menus_list')).body).toEqual({
+      items: [{ handle: 'main', name: 'Main' }],
+      total: 1,
+    });
+    expect((await delivery('delivered_menu_get', { handle: 'main' })).body).toMatchObject({
+      items: [{ url: '/' }, { url: '/about', label: 'About' }],
+    });
+    expect((await delivery('delivered_menu_get', { handle: 'missing' })).isError).toBe(true);
     const moved = (
       await call('menus_move_item', { id: made.id, itemId: 'about', parentId: null, index: 0 })
     ).body as { items: { id: string }[]; revision: number };
