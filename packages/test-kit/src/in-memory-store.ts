@@ -1530,8 +1530,12 @@ export class InMemoryContentStore implements ContentStore {
       const { description: _d, ...kept } = current;
       this.collectionData.set(key, {
         ...kept,
-        name: collection.name,
-        ...(collection.description ? { description: collection.description } : {}),
+        name: collection.name ?? current.name,
+        ...(collection.description === undefined
+          ? { description: current.description }
+          : collection.description
+            ? { description: collection.description }
+            : {}),
         updatedAt: collection.updatedAt,
       });
     },
@@ -1541,7 +1545,7 @@ export class InMemoryContentStore implements ContentStore {
       }
       this.collectionData.delete(`${scopeKey(scope)}::${id}`);
     },
-    addItems: async (scope, id, assetIds, at, maxItems) => {
+    addItems: async (scope, id, assetIds, at, maxItems, expectedChanges) => {
       const key = `${scopeKey(scope)}::${id}`;
       const collection = this.collectionData.get(key);
       // As the D1 store's guard: the collection must still exist.
@@ -1554,7 +1558,11 @@ export class InMemoryContentStore implements ContentStore {
       );
       // As the D1 store's guard: no more than the cap afterwards.
       const counted = members.filter((m) => this.assetData.has(`${scopeKey(scope)}::${m.assetId}`));
-      if (counted.length + adding.length > maxItems) throw new TransactionConflictError();
+      if (
+        (expectedChanges !== undefined && adding.length !== expectedChanges) ||
+        counted.length + adding.length > maxItems
+      )
+        throw new TransactionConflictError();
       const base = Math.max(-1, ...members.map((m) => m.position)) + 1;
       const order = [...new Set(assetIds)];
       for (const assetId of adding) {
@@ -1567,7 +1575,13 @@ export class InMemoryContentStore implements ContentStore {
       }
       this.collectionData.set(key, { ...collection, updatedAt: at.toISOString() });
     },
-    removeItems: async (scope, id, assetIds) => {
+    removeItems: async (scope, id, assetIds, expectedChanges) => {
+      if (
+        expectedChanges !== undefined &&
+        assetIds.filter((a) => this.collectionItemData.has(`${scopeKey(scope)}::${id}::${a}`))
+          .length !== expectedChanges
+      )
+        throw new TransactionConflictError();
       for (const assetId of assetIds) {
         this.collectionItemData.delete(`${scopeKey(scope)}::${id}::${assetId}`);
       }
@@ -1678,24 +1692,35 @@ export class InMemoryContentStore implements ContentStore {
     get: async (scope, id) => this.shareLinkData.get(`${scopeKey(scope)}::${id}`) ?? null,
     list: async (scope, query) => {
       const prefix = `${scopeKey(scope)}::`;
-      return [...this.shareLinkData.entries()]
+      const [at, id] = query.cursor ? (JSON.parse(query.cursor) as [string, string]) : ['', ''];
+      const limit = Math.min(Math.max(1, query.limit ?? 100), 1000);
+      const links = [...this.shareLinkData.entries()]
         .filter(([k]) => k.startsWith(prefix))
         .map(([, l]) => l)
         .filter(
           (l) =>
+            (!query.cursor || l.createdAt < at || (l.createdAt === at && l.id < id)) &&
             (!query.targetType || l.targetType === query.targetType) &&
             (!query.targetId || l.targetId === query.targetId) &&
             (query.includeInactive ||
               (!l.revokedAt && Date.parse(l.expiresAt) > query.now.getTime())),
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-        .slice(0, Math.min(Math.max(1, query.limit ?? 100), 1000));
+        .slice(0, limit + 1);
+      const last = links[limit - 1];
+      return {
+        items: links.slice(0, limit),
+        ...(links.length > limit && last
+          ? { nextCursor: JSON.stringify([last.createdAt, last.id]) }
+          : {}),
+      };
     },
     create: async (scope, link) => {
       // As the D1 store's guard: the target must still exist.
       const target =
         link.targetType === 'asset'
-          ? this.assetData.has(`${scopeKey(scope)}::${link.targetId}`)
+          ? this.assetData.get(`${scopeKey(scope)}::${link.targetId}`)?.status === 'published' &&
+            !this.assetData.get(`${scopeKey(scope)}::${link.targetId}`)?.file.video
           : this.collectionData.has(`${scopeKey(scope)}::${link.targetId}`);
       if (!target) throw new TransactionConflictError();
       this.shareLinkData.set(`${scopeKey(scope)}::${link.id}`, link);

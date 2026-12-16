@@ -475,3 +475,32 @@ it('retries both failed media sends without dispatching the unpublish again', as
     await env.MEDIA_BUCKET.head('dlq/purge-retries/contentworker-events/media-handoff'),
   ).toBeNull();
 });
+
+it.each([
+  ['unpublish', unpublishAsset],
+  ['delete', deleteAsset],
+] as const)(
+  '%s purges the environment when an asset belongs to more than 100 collections',
+  async (_, withdraw) => {
+    const { ctx, scope } = await space();
+    const { asset } = await createAsset(ctx, new FakeBlobStore(), scope, {
+      fileName: 'logo.png',
+      contentType: 'image/png',
+    });
+    await publishAsset(ctx, scope, asset.id);
+
+    for (let i = 0; i < 101; i++) {
+      const c = await createAssetCollection(ctx, scope, { name: 'collection ' + i });
+      await addToAssetCollection(ctx, scope, c.id, [asset.id]);
+    }
+    const since = await lastRowid();
+    await withdraw(ctx, scope, asset.id);
+    const plan = newPurgePlan();
+    for (const event of await eventsSince(scope, since)) await planPurges(ctx, plan, event);
+    const { sent, q } = queues();
+    await sendPurges(q, plan, () => {});
+    const tag = `cwe:${scope.spaceId}:${scope.environmentId}`;
+    const purges = sent.filter((m) => m.queue === 'media-purge' && m.body.tags.includes(tag));
+    expect(purges.map((m) => m.delaySeconds ?? 0)).toEqual([0, REVOCATION_REPURGE_SECONDS]);
+  },
+);

@@ -825,7 +825,9 @@ Every route is under `/spaces/:space/environments/:env`.
 
 A collection is a named, ordered, many-to-many set of assets of one environment (up to 1,000
 members; a change names at most 500 ids). Deleting an asset removes it from its collections and
-announces each. **Share links** are published-only: an unpublished asset cannot be shared, and a
+announces up to 100 removals. Above that limit, the engine also purges the environment.
+**Share links** list up to 200 results per page. Pass `nextCursor` as `cursor` to continue.
+Direct links to hosted videos return 409, and collections omit them. An unpublished asset cannot be shared, and a
 collection's page lists only its published members. The media origin serves a link at
 `https://media.<domain>/s/<space>/<env>/<linkId>/<token>`: the token is a 128-bit HMAC checked
 before any lookup; the page is HTML, or JSON with `?format=json` or `Accept: application/json`; a

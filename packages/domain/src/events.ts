@@ -144,6 +144,7 @@ export interface AssetExpiredEvent extends BaseEvent {
  */
 export interface AssetDeletedEvent extends BaseEvent {
   readonly type: 'asset.deleted';
+  readonly collectionPurgeOverflow?: boolean;
   readonly assetId: string;
   readonly r2Key?: string;
   readonly videoId?: string;

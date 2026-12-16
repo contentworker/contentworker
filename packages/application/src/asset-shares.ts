@@ -83,6 +83,10 @@ export async function createAssetShareLink(
   if (input.targetType === 'asset') {
     const asset = await ctx.store.assets.get(scope, input.targetId);
     if (!asset) throw new NotFoundError('Asset', input.targetId);
+    if (asset.file.video)
+      throw new ConflictError(
+        'Hosted videos use a playback URL. Share links require an uploaded file.',
+      );
     if (asset.status !== 'published') {
       throw new ConflictError('Only a published asset can be shared: publish it first');
     }
@@ -120,8 +124,11 @@ export async function createAssetShareLink(
       });
     });
   } catch (err) {
-    // The target was deleted after the check.
+    // The target disappeared or stopped being shareable before the batch committed.
     if (err instanceof TransactionConflictError) {
+      if (input.targetType === 'asset' && (await ctx.store.assets.get(scope, input.targetId))) {
+        throw new ConflictError('Only a published, uploaded file can be shared');
+      }
       throw new NotFoundError(
         input.targetType === 'asset' ? 'Asset' : 'AssetCollection',
         input.targetId,
@@ -133,21 +140,39 @@ export async function createAssetShareLink(
 }
 
 /** Links in the scope, newest first: active ones, or every one with `includeInactive`. */
-export async function listAssetShareLinks(
+export async function listAssetShareLinkPage(
   ctx: AppContext,
   scope: Scope,
   query: {
     readonly targetType?: AssetShareTargetType;
     readonly targetId?: string;
     readonly includeInactive?: boolean;
+    readonly cursor?: string;
+    readonly limit?: number;
   } = {},
-): Promise<AssetShareLink[]> {
+) {
   const links = await ctx.store.assetShareLinks.list(scope, {
     ...query,
     now: ctx.clock.now(),
-    limit: MAX_SHARE_LINKS_LISTED,
+    limit: Math.min(query.limit ?? MAX_SHARE_LINKS_LISTED, MAX_SHARE_LINKS_LISTED),
   });
-  return links.map((l) => present(ctx, scope, l));
+  return { ...links, items: links.items.map((l) => present(ctx, scope, l)) };
+}
+
+/** Array listing for callers that need all matching links. */
+export async function listAssetShareLinks(
+  ctx: AppContext,
+  scope: Scope,
+  query: { targetType?: AssetShareTargetType; targetId?: string; includeInactive?: boolean } = {},
+) {
+  const items: AssetShareLink[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await listAssetShareLinkPage(ctx, scope, { ...query, cursor });
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return items;
 }
 
 export async function getAssetShareLink(
@@ -278,7 +303,7 @@ export async function sharedAssets(
       store.assets.getPublished(scope, entry.targetId),
       store.spaces.getConfig(scope),
     ]);
-    if (!snapshot) return null;
+    if (!snapshot || snapshot.file.video) return null;
     return {
       title: sharedText(snapshot.title, locales) || snapshot.file.fileName,
       items: [snapshot],
@@ -297,7 +322,7 @@ export async function sharedAssets(
       limit: 500,
       ...(cursor ? { cursor } : {}),
     });
-    items.push(...page.items);
+    items.push(...page.items.filter((asset) => !asset.file.video));
     cursor = items.length < MAX_SHARED_FILES ? page.nextCursor : undefined;
   } while (cursor);
   return {

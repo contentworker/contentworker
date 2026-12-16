@@ -2348,7 +2348,7 @@ function makeAssetCollectionRepo(x: Exec): AssetCollectionRepo {
         .update(c)
         .set({
           name: collection.name,
-          description: collection.description ?? null,
+          description: collection.description,
           updatedAt: new Date(collection.updatedAt),
         })
         .where(and(scopeFilter(c, scope), eq(c.id, collection.id)));
@@ -2367,7 +2367,7 @@ function makeAssetCollectionRepo(x: Exec): AssetCollectionRepo {
         db.delete(c).where(and(scopeFilter(c, scope), eq(c.id, id))),
       ]);
     },
-    async addItems(scope, id, assetIds, at, maxItems) {
+    async addItems(scope, id, assetIds, at, maxItems, expectedChanges) {
       if (assetIds.length === 0) return;
       // One INSERT … SELECT over the ids as one JSON parameter: each goes after the current last
       // member, in the order given (json_each's key is its index). Only assets of this scope get
@@ -2389,6 +2389,12 @@ function makeAssetCollectionRepo(x: Exec): AssetCollectionRepo {
           ),
         db.delete(schema.guard),
         insert.onConflictDoNothing(),
+        ...(expectedChanges === undefined
+          ? []
+          : [
+              db.insert(schema.guard).select(sql`SELECT changes() = ${expectedChanges} AS ok`),
+              db.delete(schema.guard),
+            ]),
         // And it holds no more than the cap afterwards (a concurrent add counts too).
         db
           .insert(schema.guard)
@@ -2402,9 +2408,9 @@ function makeAssetCollectionRepo(x: Exec): AssetCollectionRepo {
           .where(and(scopeFilter(c, scope), eq(c.id, id))),
       ]);
     },
-    async removeItems(scope, id, assetIds) {
+    async removeItems(scope, id, assetIds, expectedChanges) {
       if (assetIds.length === 0) return;
-      await x.write(
+      await writeAll(x, [
         db
           .delete(i)
           .where(
@@ -2413,7 +2419,13 @@ function makeAssetCollectionRepo(x: Exec): AssetCollectionRepo {
               sql`${i.assetId} IN (SELECT value FROM json_each(${idList(assetIds)}))`,
             ),
           ),
-      );
+        ...(expectedChanges === undefined
+          ? []
+          : [
+              db.insert(schema.guard).select(sql`SELECT changes() = ${expectedChanges} AS ok`),
+              db.delete(schema.guard),
+            ]),
+      ]);
     },
     async reorder(scope, id, assetIds) {
       if (assetIds.length === 0) return;
@@ -2595,6 +2607,12 @@ function makeAssetShareLinkRepo(x: Exec): AssetShareLinkRepo {
       const conds: (SQL | undefined)[] = [scopeFilter(l, scope)];
       if (query.targetType) conds.push(eq(l.targetType, query.targetType));
       if (query.targetId) conds.push(eq(l.targetId, query.targetId));
+      const limit = Math.min(Math.max(1, query.limit ?? 100), MAX_ASSET_PAGE);
+      if (query.cursor) {
+        const [ms, id] = decodeAssetCursor(query.cursor);
+        const at = new Date(ms);
+        conds.push(or(lt(l.createdAt, at), and(eq(l.createdAt, at), lt(l.id, id))));
+      }
       if (!query.includeInactive) {
         conds.push(isNull(l.revokedAt), gt(l.expiresAt, query.now));
       }
@@ -2603,13 +2621,19 @@ function makeAssetShareLinkRepo(x: Exec): AssetShareLinkRepo {
         .from(l)
         .where(and(...conds))
         .orderBy(desc(l.createdAt), desc(l.id))
-        .limit(Math.min(Math.max(1, query.limit ?? 100), MAX_ASSET_PAGE));
-      return rows.map(toShareLink);
+        .limit(limit + 1);
+      const last = rows[limit - 1];
+      return {
+        items: rows.slice(0, limit).map(toShareLink),
+        ...(rows.length > limit && last
+          ? { nextCursor: encodeAssetCursor(last.createdAt.getTime(), last.id) }
+          : {}),
+      };
     },
     async create(scope, link) {
       const target =
         link.targetType === 'asset'
-          ? sql`SELECT EXISTS (SELECT 1 FROM ${schema.assets} WHERE ${schema.assets.spaceId} = ${scope.spaceId} AND ${schema.assets.environmentId} = ${scope.environmentId} AND ${schema.assets.id} = ${link.targetId}) AS ok`
+          ? sql`SELECT EXISTS (SELECT 1 FROM ${schema.assets} WHERE ${schema.assets.spaceId} = ${scope.spaceId} AND ${schema.assets.environmentId} = ${scope.environmentId} AND ${schema.assets.id} = ${link.targetId} AND ${schema.assets.status} = 'published' AND json_extract(${schema.assets.file}, '$.video') IS NULL) AS ok`
           : sql`SELECT EXISTS (SELECT 1 FROM ${schema.assetCollections} WHERE ${schema.assetCollections.spaceId} = ${scope.spaceId} AND ${schema.assetCollections.environmentId} = ${scope.environmentId} AND ${schema.assetCollections.id} = ${link.targetId}) AS ok`;
       await writeAll(x, [
         // The target must still exist when the batch runs.

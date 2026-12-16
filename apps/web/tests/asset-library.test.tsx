@@ -44,6 +44,7 @@ const client = {
   listAssets: vi.fn(
     async (_q?: unknown) => ({ items: assets }) as { items: Asset[]; nextCursor?: string },
   ),
+  listAssetCollections: vi.fn(async () => ({ items: [] })),
   listAssetFolders: vi.fn(async () => folders),
   createAssetFolder: vi.fn(async (input: { name: string }) => folder('new', input.name)),
   updateAssetFolder: vi.fn(),

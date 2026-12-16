@@ -329,3 +329,24 @@ describe('collections, share links and zips', () => {
     ]);
   });
 });
+
+it('lists all share links and exposes individual pages with the same target filter', async () => {
+  const client = createManagementClient({
+    ...base,
+    fetch: async (input) => {
+      const query = new URL(String(input)).searchParams;
+      expect(query.get('targetId')).toBe('kit');
+      return Response.json(
+        query.get('cursor') === 'next'
+          ? { items: [{ id: 'old' }] }
+          : { items: [{ id: 'new' }], nextCursor: 'next' },
+      );
+    },
+  });
+  expect((await client.assets.shareLinks.list({ targetId: 'kit' })).map((link) => link.id)).toEqual(
+    ['new', 'old'],
+  );
+  expect(await client.assets.shareLinks.listPage({ targetId: 'kit', cursor: 'next' })).toEqual({
+    items: [{ id: 'old' }],
+  });
+});

@@ -102,8 +102,7 @@ export const newPurgePlan = (): PurgePlan => ({
 });
 
 /**
- * Most collections an asset event purges the share pages of. Past it, a share page of a collection
- * holding the asset shows it (or not) until the page's own max-age (at most an hour) runs out.
+ * Most individual collection tags per asset event before purging the environment's media tag.
  */
 export const MAX_COLLECTIONS_PURGED = 100;
 
@@ -221,12 +220,14 @@ export async function planPurges(
     const collections = await ctx.store.assetCollections.collectionsOf(
       event.scope,
       event.assetId,
-      MAX_COLLECTIONS_PURGED,
+      MAX_COLLECTIONS_PURGED + 1,
     );
     // An asset leaving Delivery leaves its collections' pages too: purged as a revocation is (now,
     // and again once a lagging replica can no longer render it back in). A publish only adds.
     const into = event.type === 'asset.published' ? plan.media : plan.revoked;
-    for (const id of collections) into.add(mediaCollectionTag(spaceId, environmentId, id));
+    if (collections.length > MAX_COLLECTIONS_PURGED)
+      into.add(mediaEnvironmentTag(spaceId, environmentId));
+    else for (const id of collections) into.add(mediaCollectionTag(spaceId, environmentId, id));
   }
   switch (event.type) {
     case 'asset_collection.changed':
@@ -249,8 +250,12 @@ export async function planPurges(
         plan.media.add(mediaAssetTag(spaceId, environmentId, event.assetId));
       }
       break;
-    case 'asset.unpublished':
     case 'asset.deleted':
+      if (event.collectionPurgeOverflow)
+        plan.revoked.add(mediaEnvironmentTag(spaceId, environmentId));
+      plan.revoked.add(mediaAssetTag(spaceId, environmentId, event.assetId));
+      break;
+    case 'asset.unpublished':
     // New rights change how long a cached file may be kept (an expiry caps it), and an immutable
     // response cached before must not outlive them: purged as a revocation is.
     case 'asset.rights_changed':

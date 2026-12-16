@@ -324,6 +324,7 @@ export function AssetDetailSheet(props: {
           target={{ type: 'asset', id: asset.id, name: asset.file.fileName }}
           published={asset.status === 'published'}
           archived={asset.status === 'archived'}
+          hostedVideo={Boolean(asset.file.video)}
           onPublished={(next) => {
             props.onAssetChange?.(next);
             props.onSaved();

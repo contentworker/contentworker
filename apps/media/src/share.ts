@@ -278,22 +278,20 @@ export async function serveSharePage(request: Request, deps: ShareDeps): Promise
       headers: { 'content-type': 'application/json; charset=utf-8', ...PAGE_HEADERS, ...caching },
     });
   }
-  const items = shared.items
-    .filter((s) => !s.file.video)
-    .map((s) => {
-      const title = sharedText(s.title, shared.locales) || s.file.fileName;
-      const href = fileHref(path, s);
-      const alt = sharedText(s.metadata.altText, shared.locales);
-      const preview =
-        s.file.contentType.startsWith('image/') && s.file.contentType !== 'image/svg+xml'
-          ? `<img src="${html(href)}" alt="${html(alt)}" loading="lazy"${s.file.width && s.file.height ? ` width="${s.file.width}" height="${s.file.height}"` : ''}>`
-          : '';
-      const download = entry.allowDownload
-        ? ` · <a href="${html(href)}?download" download>Download<span class="visually-hidden"> ${html(title)}</span></a>`
+  const items = shared.items.map((s) => {
+    const title = sharedText(s.title, shared.locales) || s.file.fileName;
+    const href = fileHref(path, s);
+    const alt = sharedText(s.metadata.altText, shared.locales);
+    const preview =
+      s.file.contentType.startsWith('image/') && s.file.contentType !== 'image/svg+xml'
+        ? `<img src="${html(href)}" alt="${html(alt)}" loading="lazy"${s.file.width && s.file.height ? ` width="${s.file.width}" height="${s.file.height}"` : ''}>`
         : '';
-      return `<li>${preview}<a href="${html(href)}">${html(title)}</a>
+    const download = entry.allowDownload
+      ? ` · <a href="${html(href)}?download" download>Download<span class="visually-hidden"> ${html(title)}</span></a>`
+      : '';
+    return `<li>${preview}<a href="${html(href)}">${html(title)}</a>
 <div class="meta">${html(s.file.contentType)}${s.file.size !== undefined ? ` · ${humanSize(s.file.size)}` : ''}${download}</div></li>`;
-    });
+  });
   const expires = new Date(entry.expiresAt).toUTCString();
   return page(
     200,

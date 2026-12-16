@@ -14,13 +14,15 @@ import {
   getAssetCollection,
   getAssetShareLink,
   getAssetZip,
+  getDeliveredCollection,
   listAssetCollectionItems,
   listAssetCollections,
   listAssetRenditions,
-  listAssetShareLinks,
+  listAssetShareLinkPage,
   listAssetZips,
   MAX_PAGE_LIMIT,
   MAX_PART_URLS,
+  MAX_SHARE_LINKS_LISTED,
   removeFromAssetCollection,
   reorderAssetCollection,
   requestAssetZip,
@@ -71,6 +73,38 @@ export function registerAssetCollectionTools(server: McpServer, t: ToolContext):
     if (!deps.blob) throw new NotConfiguredError('blob', 'Uploads and zips need a blob store');
     return deps.blob;
   };
+
+  server.registerTool(
+    'delivered_collection_get',
+    {
+      description:
+        'Read a collection’s published assets in their curated order, as served by Delivery. Page using nextCursor.',
+      inputSchema: toolSchema('delivered_collection_get', () =>
+        z.object({
+          id: z.string(),
+          locale: z.string().optional(),
+          cursor: z.string().optional(),
+          limit: z.number().int().min(1).max(MAX_PAGE_LIMIT).optional(),
+          ...scopeArgs,
+        }),
+      ),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.deliveryRead, scope);
+      refuseGrantedAssetReads();
+      return ok(
+        await getDeliveredCollection(
+          ctx,
+          scope,
+          args.id,
+          { cursor: args.cursor, limit: args.limit },
+          { locale: args.locale },
+        ),
+      );
+    },
+  );
 
   server.registerTool(
     'asset_collections_list',
@@ -288,6 +322,8 @@ export function registerAssetCollectionTools(server: McpServer, t: ToolContext):
           targetType: z.enum(['asset', 'collection']).optional(),
           targetId: z.string().optional(),
           includeInactive: z.boolean().optional(),
+          cursor: z.string().optional(),
+          limit: z.number().int().min(1).max(MAX_SHARE_LINKS_LISTED).optional(),
           ...scopeArgs,
         }),
       ),
@@ -295,13 +331,15 @@ export function registerAssetCollectionTools(server: McpServer, t: ToolContext):
     },
     async (args) => {
       guard(SCOPES.contentPublish, scopeOf(args));
-      return ok({
-        items: await listAssetShareLinks(ctx, scopeOf(args), {
+      return ok(
+        await listAssetShareLinkPage(ctx, scopeOf(args), {
+          cursor: args.cursor,
+          limit: args.limit,
           ...(args.targetType ? { targetType: args.targetType } : {}),
           ...(args.targetId ? { targetId: args.targetId } : {}),
           includeInactive: args.includeInactive === true,
         }),
-      });
+      );
     },
   );
 

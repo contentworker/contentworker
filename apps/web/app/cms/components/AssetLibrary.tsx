@@ -1072,12 +1072,38 @@ export function AssetLibrary(props: { locale: string }) {
             onRename={renameFolder}
             onDelete={deleteFolder}
           />
-          <AssetCollectionList
-            collections={collections}
-            value={collectionId}
-            onOpen={showCollection}
-            onCreate={createCollection}
-          />
+          <nav aria-label="Collections" className="min-w-0">
+            {collectionsQuery.isPending ? (
+              <LoadingStatus>Loading collections…</LoadingStatus>
+            ) : collectionsQuery.error ? (
+              <Alert variant="warning">
+                <AlertTitle>
+                  {collectionsQuery.error instanceof ApiError &&
+                  collectionsQuery.error.status === 403
+                    ? 'Your role can’t view collections'
+                    : 'Collections didn’t load'}
+                </AlertTitle>
+                <AlertDescription>
+                  <p>{apiErrorMessage(collectionsQuery.error)}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void collectionsQuery.refetch()}
+                  >
+                    Retry
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : (
+              <AssetCollectionList
+                collections={collections}
+                value={collectionId}
+                onOpen={showCollection}
+                onCreate={createCollection}
+              />
+            )}
+          </nav>
         </div>
 
         {collectionId !== null ? (

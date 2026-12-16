@@ -1065,7 +1065,13 @@ export interface AssetCollectionRepo {
    * Writes the name, description and `updatedAt`. A collection gone by commit throws
    * {@link TransactionConflictError}.
    */
-  save(scope: Scope, collection: AssetCollection): Promise<void>;
+  save(
+    scope: Scope,
+    collection: Pick<AssetCollection, 'id' | 'updatedAt'> & {
+      name?: string;
+      description?: string | null;
+    },
+  ): Promise<void>;
   /** Deletes the collection and its memberships (never the assets). */
   delete(scope: Scope, id: string): Promise<void>;
   /**
@@ -1079,8 +1085,14 @@ export interface AssetCollectionRepo {
     assetIds: readonly string[],
     at: Date,
     maxItems: number,
+    expectedChanges?: number,
   ): Promise<void>;
-  removeItems(scope: Scope, id: string, assetIds: readonly string[]): Promise<void>;
+  removeItems(
+    scope: Scope,
+    id: string,
+    assetIds: readonly string[],
+    expectedChanges?: number,
+  ): Promise<void>;
   /**
    * Puts `assetIds` first, in that order; the other members follow in the order they had. Ids
    * that aren't members are ignored. A collection gone by commit throws
@@ -1121,13 +1133,17 @@ export interface AssetShareLinkQuery {
   readonly includeInactive?: boolean;
   readonly now: Date;
   readonly limit?: number;
+  readonly cursor?: string;
 }
 
 /** Share links: revocable, expiring links to an asset or a collection (environment-scoped). */
 export interface AssetShareLinkRepo {
   get(scope: Scope, id: string): Promise<StoredAssetShareLink | null>;
   /** Newest first. */
-  list(scope: Scope, query: AssetShareLinkQuery): Promise<StoredAssetShareLink[]>;
+  list(
+    scope: Scope,
+    query: AssetShareLinkQuery,
+  ): Promise<{ items: StoredAssetShareLink[]; nextCursor?: string }>;
   /**
    * Creates the link. If its target (the asset, or the collection) is gone at commit, the unit
    * throws {@link TransactionConflictError} and nothing is written.

@@ -396,3 +396,29 @@ describe('asset collections', () => {
     expect(await screen.findByText('Added 1 asset to “Launch”')).toBeTruthy();
   });
 });
+
+it.each([403, 500])(
+  'distinguishes a pending list from a %i refusal or failure and recovers on retry',
+  async (status) => {
+    let reject!: (e: Error) => void;
+    client.listAssetCollections.mockImplementationOnce(
+      () =>
+        new Promise((_r, j) => {
+          reject = j;
+        }),
+    );
+    renderLibrary();
+    const nav = screen.getByRole('navigation', { name: 'Collections' });
+    expect(await within(nav).findByText('Loading collections…')).toBeTruthy();
+    reject(new ApiError(status, 'query failed'));
+    expect(
+      await within(nav).findByText(
+        status === 403 ? 'Your role can’t view collections' : 'Collections didn’t load',
+      ),
+    ).toBeTruthy();
+    expect(within(nav).queryByText(/Gather assets from any folder/)).toBeNull();
+    collections = [collection()];
+    fireEvent.click(within(nav).getByRole('button', { name: 'Retry' }));
+    expect(await within(nav).findByRole('button', { name: 'Launch, 3 assets' })).toBeTruthy();
+  },
+);

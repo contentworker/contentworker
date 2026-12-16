@@ -137,7 +137,7 @@ export function AssetCollectionList(props: {
   );
 
   return (
-    <nav aria-label="Collections" className="min-w-0">
+    <>
       {/* Phones: a select of collections, and New collection beside it. */}
       <div className="md:hidden">
         <div className="flex items-center gap-2">
@@ -210,6 +210,6 @@ export function AssetCollectionList(props: {
       </div>
       {/* One form at any size: on a phone under the select, from md under the list. */}
       {form && <div className="mt-2 md:border-t md:pt-2">{form}</div>}
-    </nav>
+    </>
   );
 }

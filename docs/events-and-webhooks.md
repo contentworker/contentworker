@@ -205,7 +205,8 @@ file may be cached) revoke that tag, `asset_renditions.changed` revokes `cwr:<sp
 `environment.deleted` revokes `cwe:<space>:<env>`. Share pages have tags too:
 `asset_collection.changed` purges `cwc:<space>:<env>:<collection>`; `asset.published`,
 `asset.unpublished` and `asset.rights_changed` purge the `cwc:` tag of each collection holding the
-asset (at most 100, `MAX_COLLECTIONS_PURGED`); and `asset_share.revoked` revokes
+asset. Above 100 memberships, publishing, withdrawing, changing rights, or deleting the asset purges
+the environment tag instead of relying on individual collection tags. Finally, `asset_share.revoked` revokes
 `cws:<space>:<env>:<link>`. Everything goes in one message on `contentworker-media-purge`; what was
 revoked goes again with `delaySeconds: 90` (`REVOCATION_REPURGE_SECONDS`), after the usual 60 s gate read-cache window, to evict files re-cached from a stale gate or replica. The media worker drains it with the same `drain`; dead letters land in
 `contentworker-media-purge-dlq` and are logged and kept (`contentworker_media_purge_dead_letters_total`).

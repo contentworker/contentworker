@@ -244,7 +244,7 @@ needs `assets:read`; changing them needs `assets:write`.
 | `POST …/asset-collections/{id}/assets/remove` | Removes `{ assetIds }`; ids that aren't members are ignored |
 | `PUT …/asset-collections/{id}/order` | Moves the named ids to the front in that order; the rest follow as they were. Name every member to set the whole order |
 
-The MCP tools are `asset_collections_list`, `asset_collections_get`, `asset_collections_create`,
+The MCP tools are `asset_collections_list`, `asset_collections_get`, `delivered_collection_get` (published members, `delivery:read`), `asset_collections_create`,
 `asset_collections_update`, `asset_collections_delete`, `asset_collection_assets_list`,
 `asset_collection_assets_add`, `asset_collection_assets_remove` and `asset_collection_reorder`; the
 Management SDK has `assets.collections`. Environment export, import and clone carry collections

@@ -180,6 +180,28 @@ describe('share links over HTTP', () => {
     expect(active.items).toEqual([]);
   });
 
+  it('follows the share link cursor over HTTP', async () => {
+    const h = makeApp();
+    const a = await upload(h, 'page.png');
+    await send(h, 'POST', `/assets/${a.id}/published`);
+    const input = {
+      targetType: 'asset',
+      targetId: a.id,
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    };
+    const first = await json<{ id: string }>(await send(h, 'POST', '/share-links', input));
+    const second = await json<{ id: string }>(await send(h, 'POST', '/share-links', input));
+    const page = await json<{ items: { id: string }[]; nextCursor: string }>(
+      await send(h, 'GET', '/share-links?limit=1'),
+    );
+    expect(page.items.map((link) => link.id)).toEqual([second.id]);
+    const last = await json<{ items: { id: string }[]; nextCursor?: string }>(
+      await send(h, 'GET', `/share-links?limit=1&cursor=${encodeURIComponent(page.nextCursor)}`),
+    );
+    expect(last.items.map((link) => link.id)).toEqual([first.id]);
+    expect(last.nextCursor).toBeUndefined();
+  });
+
   it('refuses a draft asset (409) and a bad expiry (422)', async () => {
     const h = makeApp();
     const a = await upload(h, 'a.png');

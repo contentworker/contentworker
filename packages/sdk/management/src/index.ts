@@ -2512,6 +2512,19 @@ export function createManagementClient(opts: ManagementClientOptions) {
   const patch = <T>(url: string, body?: unknown) => request<T>('PATCH', url, body);
   const del = <T>(url: string, query?: Query) => request<T>('DELETE', url, undefined, query);
 
+  const shareLinkPage = (
+    options: {
+      targetType?: 'asset' | 'collection';
+      targetId?: string;
+      includeInactive?: boolean;
+      cursor?: string;
+      limit?: number;
+    } = {},
+  ) =>
+    get<{ items: ShareLink[]; nextCursor?: string }>(`${envBase}/share-links`, {
+      ...options,
+      includeInactive: options.includeInactive ? 'true' : undefined,
+    });
   const items = async <T>(p: Promise<{ items: T[] }>): Promise<T[]> => (await p).items;
 
   /** Every item of a cursor-paged list, a page at a time as the loop asks for more. */
@@ -3559,20 +3572,21 @@ export function createManagementClient(opts: ManagementClientOptions) {
       },
       /** Expiring links to a published asset or a collection (content:publish). */
       shareLinks: {
-        list: (
-          o: {
+        listPage: shareLinkPage,
+        async list(
+          options: {
             targetType?: 'asset' | 'collection';
             targetId?: string;
             includeInactive?: boolean;
           } = {},
-        ) =>
-          items(
-            get<{ items: ShareLink[] }>(`${envBase}/share-links`, {
-              targetType: o.targetType,
-              targetId: o.targetId,
-              includeInactive: o.includeInactive ? 'true' : undefined,
-            }),
-          ),
+        ) {
+          const links: ShareLink[] = [];
+          for await (const link of pages(undefined, (cursor) =>
+            shareLinkPage({ ...options, cursor }),
+          ))
+            links.push(link);
+          return links;
+        },
         get: (id: string) => get<ShareLink>(`${envBase}/share-links/${e(id)}`),
         create: (input: CreateShareLinkInput) => post<ShareLink>(`${envBase}/share-links`, input),
         /** It stops opening within a minute. */
