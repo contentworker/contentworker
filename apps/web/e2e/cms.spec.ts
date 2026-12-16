@@ -2229,6 +2229,31 @@ for (const { path, resource, endpoint, tab, empty } of editorialLists) {
   });
 }
 
+test('menu list distinguishes pending, forbidden, failed and empty reads', async ({ page }) => {
+  let status = 403;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**${MGMT}/menus`, async (route) => {
+    await pending;
+    await route.fulfill({
+      status,
+      json: status === 200 ? { items: [], total: 0 } : { error: { message: 'Read failed' } },
+    });
+  });
+  await openCms(page, '/settings/menus');
+  await expect(page.getByText('Loading menus…')).toBeVisible();
+  release();
+  await expect(page.getByText('Your role can’t view menus in this space.')).toBeVisible();
+  status = 503;
+  await openCms(page, '/settings/menus');
+  await expect(page.getByText('Couldn’t load menus')).toBeVisible();
+  status = 200;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('No menus yet', { exact: true })).toBeVisible();
+});
+
 test('collection sidebar distinguishes pending, forbidden, failed and empty reads', async ({
   page,
 }) => {

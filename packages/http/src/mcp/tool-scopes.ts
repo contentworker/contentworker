@@ -52,6 +52,8 @@ export const TOOL_SCOPES: Readonly<Record<string, readonly PermissionScope[]>> =
   asset_collection_reorder: [SCOPES.assetsWrite],
   asset_collections_create: [SCOPES.assetsWrite],
   asset_collections_delete: [SCOPES.assetsWrite],
+  delivered_menu_get: [SCOPES.deliveryRead],
+  delivered_menus_list: [SCOPES.deliveryRead],
   delivered_collection_get: [SCOPES.deliveryRead],
   asset_collections_get: [SCOPES.assetsRead],
   asset_collections_list: [SCOPES.assetsRead],

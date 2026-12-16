@@ -17,10 +17,16 @@ import {
   unpublishEntry,
   updateMenu,
 } from '@contentworker/application';
-import { ConflictError, type FieldDefinition, type Menu } from '@contentworker/domain';
+import {
+  ConflictError,
+  type FieldDefinition,
+  MAX_MENUS,
+  type Menu,
+  ValidationError,
+} from '@contentworker/domain';
 import { TransactionConflictError } from '@contentworker/ports';
 import { FixedClock } from '@contentworker/test-kit';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createD1Store } from '../src/store';
 import { testDb } from './env';
 
@@ -137,6 +143,32 @@ describe('menus on D1', () => {
     expect((await getMenu(ctx, scope, menu.id)).name).toBe('Renamed');
     await deleteMenu(ctx, scope, menu.id, 2);
     expect(await store.menus.get(scope, menu.id)).toBeNull();
+  });
+
+  it('keeps the menu cap and outbox consistent when a competing create takes the last slot', async () => {
+    const { ctx, scope } = await harness();
+    for (let i = 0; i < MAX_MENUS - 1; i++) {
+      await createMenu(ctx, scope, { handle: `menu-${i}`, name: 'Menu' });
+    }
+    const before = await store.menus.all(scope);
+    await createMenu(ctx, scope, { handle: 'winner', name: 'Winner' });
+    const read = vi.spyOn(store.menus, 'all').mockResolvedValueOnce(before);
+    try {
+      await expect(
+        createMenu(ctx, scope, { handle: 'runner-up', name: 'Late' }),
+      ).rejects.toBeInstanceOf(ValidationError);
+    } finally {
+      read.mockRestore();
+    }
+    expect(await store.menus.getByHandle(scope, 'runner-up')).toBeNull();
+    expect(await store.menus.all(scope)).toHaveLength(MAX_MENUS);
+    const events = await testDb
+      .prepare(
+        "SELECT count(*) AS n FROM outbox WHERE type = 'menus.changed' AND json_extract(payload, '$.scope.spaceId') = ?",
+      )
+      .bind(scope.spaceId)
+      .first<{ n: number }>();
+    expect(events?.n).toBe(MAX_MENUS);
   });
 
   it('reads a menu and its published links in one batch, past the parameter cap', async () => {

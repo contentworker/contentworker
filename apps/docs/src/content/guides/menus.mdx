@@ -147,9 +147,8 @@ Content grants apply on the management side too: a role limited to some content 
 entry link to another type as `hidden` in the preview, without its title, and linking an entry it
 can't read is refused as if the entry didn't exist.
 
-Menu responses are cached like other Delivery reads. They are purged when a menu is saved, moved
-or deleted, and when an entry is published or unpublished, since either can change what a menu
-resolves to. The whole menu is read in one database round trip.
+Saving, moving or deleting a menu invalidates cached Delivery responses for the environment.
+Publishing an entry also invalidates them. Unpublishing an entry purges them. The whole menu is read in one database round trip.
 
 ## Render a menu
 
@@ -204,7 +203,9 @@ await cma.menus.moveItem(footer.id, {
 
 ## Agents
 
-The MCP server has `menus_list`, `menus_get`, `menus_preview`, `menus_resolve` (the menu exactly as
+With a Delivery token, use `delivered_menus_list` for handles and `delivered_menu_get` for a resolved menu.
+
+The management tools include `menus_list`, `menus_get`, `menus_preview`, `menus_resolve` (the menu exactly as
 Delivery serves it), `menus_create`, `menus_update`, `menus_move_item` and `menus_delete`. See
 [MCP server](/guides/mcp/).
 

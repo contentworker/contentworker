@@ -44,6 +44,8 @@ import { ConfirmDialog } from '~/cms/components/ConfirmDialog';
 import { DiscardAsk, GuardCancel, useDiscardGuard } from '~/cms/components/discard-guard';
 import { EntityPicker } from '~/cms/components/EntityPicker';
 import { ConfirmButton } from '~/cms/components/InlineConfirm';
+import { ListReadError } from '~/cms/components/ListReadError';
+import { LoadingStatus } from '~/cms/components/loading';
 import { EmptyState, Section } from '~/cms/components/page';
 import { ToneBadge } from '~/cms/components/status';
 import type { Tone } from '~/cms/lib/format';
@@ -196,6 +198,8 @@ function MenuList(props: { client: ManagementClient; onOpen: (id: string) => voi
     }
   };
 
+  if (!list.data && !list.error) return <LoadingStatus>Loading menus…</LoadingStatus>;
+
   const newButton = (
     <Button size={menus.length ? 'sm' : 'default'} onClick={() => setCreating(true)}>
       <Plus />
@@ -205,7 +209,9 @@ function MenuList(props: { client: ManagementClient; onOpen: (id: string) => voi
 
   return (
     <div className="space-y-4">
-      {list.data !== undefined && menus.length === 0 ? (
+      {list.error ? (
+        <ListReadError resource="menus" error={list.error} retry={list.refetch} />
+      ) : menus.length === 0 ? (
         <EmptyState
           icon={ListTree}
           title="No menus yet"
@@ -232,11 +238,7 @@ function MenuList(props: { client: ManagementClient; onOpen: (id: string) => voi
           {needle && shown.length === 0 ? (
             <CatalogEmpty onClear={() => setQ('')}>No menus match “{q}”.</CatalogEmpty>
           ) : (
-            <Catalog
-              aria-label="Menus"
-              aria-busy={list.data === undefined || undefined}
-              className="pt-0"
-            >
+            <Catalog aria-label="Menus" className="pt-0">
               {shown.map((m) => (
                 <CatalogRow
                   key={m.id}
@@ -362,8 +364,10 @@ function MenuEditor(props: { client: ManagementClient; id: string; onClose: () =
   const { client, id } = props;
   const toast = useToast();
   const invalidate = useInvalidate();
-  const fetched = useScopedQuery(['menus', id], () => client.getMenu(id)).data;
-  const preview = useScopedQuery(['menus', id, 'preview'], () => client.previewMenu(id)).data;
+  const detail = useScopedQuery(['menus', id], () => client.getMenu(id));
+  const fetched = detail.data;
+  const previewQuery = useScopedQuery(['menus', id, 'preview'], () => client.previewMenu(id));
+  const preview = previewQuery.data;
   const [menu, setMenu] = useState<Menu>();
   const [stale, setStale] = useState(false);
   // A write here may have landed, so the revision that moved may be this person's own.
@@ -447,17 +451,37 @@ function MenuEditor(props: { client: ManagementClient; id: string; onClose: () =
   const saveItems = (items: readonly MenuItemInput[], done: string) =>
     write((m) => client.updateMenu(m.id, { items, revision: m.revision }), done);
 
-  if (!menu) {
-    return <p className="text-muted-foreground text-sm">Loading menu…</p>;
-  }
+  const back = (
+    <Button variant="ghost" size="sm" onClick={props.onClose}>
+      <ArrowLeft />
+      All menus
+    </Button>
+  );
+  if (!menu && detail.error)
+    return (
+      <div className="space-y-4">
+        {back}
+        <ListReadError resource="this menu" error={detail.error} retry={detail.refetch} />
+      </div>
+    );
+  if (!menu) return <LoadingStatus>Loading menu…</LoadingStatus>;
   const rows = rowsOf(menu.items);
 
   return (
     <div className="space-y-4">
-      <Button variant="ghost" size="sm" onClick={props.onClose}>
-        <ArrowLeft />
-        All menus
-      </Button>
+      {back}
+      {detail.error && (
+        <ListReadError resource="this menu" error={detail.error} retry={detail.refetch} />
+      )}
+      {previewQuery.error ? (
+        <ListReadError
+          resource="the menu preview"
+          error={previewQuery.error}
+          retry={previewQuery.refetch}
+        />
+      ) : (
+        !preview && <LoadingStatus>Loading menu preview…</LoadingStatus>
+      )}
       {stale && (
         <Alert variant="warning">
           <AlertTitle>This menu changed since you opened it</AlertTitle>
@@ -811,10 +835,10 @@ export function MenuItemDialog(props: {
 
   const tags = useScopedQuery(['taxonomy', 'tags'], () => client.listTags(), {
     enabled: kind === 'term',
-  }).data;
+  });
   const concepts = useScopedQuery(['taxonomy', 'concepts'], () => client.listConcepts(), {
     enabled: kind === 'term',
-  }).data;
+  });
   const searchEntries = async (q: string) =>
     (await client.suggestEntries({ q, limit: 20 })).map((s) => ({
       id: s.id,
@@ -928,6 +952,23 @@ export function MenuItemDialog(props: {
             {kind === 'term' && (
               <>
                 <Label htmlFor={`${id}-term`}>Tag or concept</Label>
+                {tags.error && (
+                  <ListReadError resource="tags" error={tags.error} retry={tags.refetch} />
+                )}
+                {concepts.error && (
+                  <ListReadError
+                    resource="concepts"
+                    error={concepts.error}
+                    retry={concepts.refetch}
+                  />
+                )}
+                {(tags.isPending || concepts.isPending) && (
+                  <LoadingStatus>Loading terms…</LoadingStatus>
+                )}
+                {tags.data?.length === 0 &&
+                  concepts.data?.length === 0 &&
+                  !tags.error &&
+                  !concepts.error && <p>No tags or concepts yet.</p>}
                 <Select value={term} onValueChange={setTerm}>
                   <SelectTrigger
                     id={`${id}-term`}
@@ -938,12 +979,12 @@ export function MenuItemDialog(props: {
                     <SelectValue placeholder="Choose one" />
                   </SelectTrigger>
                   <SelectContent>
-                    {(tags ?? []).map((t) => (
+                    {(tags.data ?? []).map((t) => (
                       <SelectItem key={`tag:${t.id}`} value={`tag:${t.id}`}>
                         {t.name} (tag)
                       </SelectItem>
                     ))}
-                    {(concepts ?? []).map((c) => (
+                    {(concepts.data ?? []).map((c) => (
                       <SelectItem key={`concept:${c.id}`} value={`concept:${c.id}`}>
                         {c.prefLabel} (concept)
                       </SelectItem>

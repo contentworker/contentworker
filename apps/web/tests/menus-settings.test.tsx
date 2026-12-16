@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Menu, MenuItem } from '@contentworker/domain';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,11 +17,15 @@ const refetchers = new Set<() => void>();
 vi.mock('~/cms/lib/queries', () => ({
   useScopedQuery: <T,>(segments: readonly unknown[], queryFn: () => Promise<T>) => {
     const [data, setData] = useState<T>();
+    const [error, setError] = useState<unknown>();
     const fn = useRef(queryFn);
     fn.current = queryFn;
     const key = JSON.stringify(segments);
     const load = useCallback(() => {
-      fn.current().then(setData);
+      return fn.current().then((value) => {
+        setData(value);
+        setError(undefined);
+      }, setError);
     }, [key]);
     useEffect(() => {
       load();
@@ -30,7 +34,7 @@ vi.mock('~/cms/lib/queries', () => ({
         refetchers.delete(load);
       };
     }, [load]);
-    return { data };
+    return { data, error, refetch: load, isPending: !error && data === undefined };
   },
   useInvalidate: () => async () => {
     for (const r of refetchers) r();
@@ -130,6 +134,20 @@ describe('Settings → Menus', () => {
     expect(within(list).getByText('3')).toBeTruthy();
   });
 
+  it('recovers a failed editor read and reports a failed preview independently', async () => {
+    const client = fakeClient(menuOf([url('a', 'A')]));
+    client.getMenu.mockRejectedValueOnce(new Error('menu unavailable'));
+    client.previewMenu.mockRejectedValueOnce(new Error('preview unavailable'));
+    mount(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit the menu Main' }));
+    expect(await screen.findByText('Couldn’t load this menu')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('list', { name: 'Items of Main' })).toBeTruthy();
+    expect(screen.getByText('Couldn’t load the menu preview')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText('Couldn’t load the menu preview')).toBeNull());
+  });
+
   it('searches the menus it holds, by name and handle, with a way out of a miss', async () => {
     const client = fakeClient(menuOf([]));
     client.listMenus.mockResolvedValue([
@@ -181,6 +199,26 @@ describe('Settings → Menus', () => {
       }),
     );
     await waitFor(() => expect(client.getMenu).toHaveBeenCalled());
+  });
+
+  it('keeps the typed menu name when a background list refresh fails and recovers', async () => {
+    const client = fakeClient(menuOf([]));
+    mount(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'New menu' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New menu' });
+    const name = within(dialog).getByLabelText('Name') as HTMLInputElement;
+    fireEvent.change(name, { target: { value: 'Unsaved footer' } });
+    client.listMenus.mockRejectedValueOnce(new Error('refresh failed'));
+    await act(async () => {
+      await Promise.all([...refetchers].map((load) => load()));
+    });
+    expect(await screen.findByText('Couldn’t load menus')).toBeTruthy();
+    expect(name.isConnected && name.value).toBe('Unsaved footer');
+    await act(async () => {
+      await Promise.all([...refetchers].map((load) => load()));
+    });
+    expect(screen.queryByText('Couldn’t load menus')).toBeNull();
+    expect(name.isConnected && name.value).toBe('Unsaved footer');
   });
 
   it('reorders by keyboard: each button sends the move it names, with the revision', async () => {
