@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Redirect } from '@contentworker/domain';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -210,6 +210,59 @@ describe('Settings → Redirects', () => {
         expect.objectContaining({ format: 'csv', dryRun: false }),
       ),
     );
+  });
+
+  it('holds the checked inputs while the import write is pending', async () => {
+    const client = fakeClient([redirect({})]);
+    renderRedirects(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const csv = dialog.getByLabelText('CSV') as HTMLTextAreaElement;
+    fireEvent.change(csv, { target: { value: 'source,destination\n/a,/b' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Check' }));
+    await dialog.findByText(/2 to add/);
+    const report = { dryRun: false, created: 2, updated: 0, unchanged: 0, chains: [] };
+    let finish!: (value: typeof report) => void;
+    client.importRedirects.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    fireEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(csv.disabled).toBe(true);
+    expect((dialog.getByLabelText('Choose a file') as HTMLInputElement).disabled).toBe(true);
+    expect((dialog.getByRole('radio', { name: 'JSON' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      finish(report);
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('requires another check after the CSV changes during a dry run', async () => {
+    const client = fakeClient([redirect({})]);
+    const report = { dryRun: true, created: 1, updated: 0, unchanged: 0, chains: [] };
+    let finish!: (value: typeof report) => void;
+    client.importRedirects.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderRedirects(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const csv = dialog.getByLabelText('CSV');
+    fireEvent.change(csv, { target: { value: 'source,destination\n/a,/b' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Check' }));
+    fireEvent.change(csv, { target: { value: 'source,destination\n/c,/d' } });
+    await act(async () => {
+      finish(report);
+    });
+    expect(dialog.queryByRole('button', { name: 'Import' })).toBeNull();
+    expect(dialog.queryByText(/to add/)).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: 'Check' }));
+    expect(await dialog.findByText(/2 to add/)).toBeTruthy();
   });
 
   it('names each bad row when an import is refused', async () => {

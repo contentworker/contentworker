@@ -6,8 +6,10 @@ import {
   exportRedirectsCsv,
   getRedirect,
   importRedirects,
+  listDeliveredRedirects,
   listRedirects,
   MAX_PAGE_LIMIT,
+  resolveDeliveredRedirect,
   resolveRedirect,
   updateRedirect,
 } from '@contentworker/application';
@@ -41,6 +43,37 @@ export function registerRedirectTools(server: McpServer, t: ToolContext): void {
     enabled: z.boolean().optional(),
     note: z.string().max(MAX_REDIRECT_NOTE_LENGTH).nullable().optional(),
   };
+
+  server.registerTool(
+    'delivered_redirects_list',
+    {
+      description: 'List enabled redirects for the environment as served by Delivery.',
+      inputSchema: toolSchema('delivered_redirects_list', () => z.object({ ...scopeArgs })),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.deliveryRead, scope);
+      const items = await listDeliveredRedirects(ctx, scope);
+      return ok({ items, total: items.length });
+    },
+  );
+  server.registerTool(
+    'delivered_redirect_resolve',
+    {
+      description:
+        'Resolve a path and optional locale against enabled redirects. A missing match returns a not-found error.',
+      inputSchema: toolSchema('delivered_redirect_resolve', () =>
+        z.object({ path: z.string(), locale: z.string().optional(), ...scopeArgs }),
+      ),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.deliveryRead, scope);
+      return ok(await resolveDeliveredRedirect(ctx, scope, args.path, args.locale || undefined));
+    },
+  );
 
   server.registerTool(
     'redirects_list',

@@ -35,6 +35,8 @@ import { ArrowRight, ArrowRightLeft, Plus, Upload } from 'lucide-react';
 import { useId, useState } from 'react';
 import { DiscardAsk, GuardCancel, useDiscardGuard } from '~/cms/components/discard-guard';
 import { ConfirmButton } from '~/cms/components/InlineConfirm';
+import { ListReadError } from '~/cms/components/ListReadError';
+import { LoadingStatus } from '~/cms/components/loading';
 import { EmptyState, Section } from '~/cms/components/page';
 import { ToneBadge } from '~/cms/components/status';
 import {
@@ -76,11 +78,23 @@ export function Redirects(props: { client: ManagementClient }) {
   const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const page = useScopedQuery(['redirects', q], () => client.listRedirects({ q, limit: 100 }));
-  const analysis = useScopedQuery(['redirects', 'analysis'], () => client.analyzeRedirects()).data;
-  const config = useScopedQuery(['space-config'], () => client.getSpaceConfig()).data;
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors.at(-1);
+  const search = (value: string) => {
+    setQ(value);
+    setCursors([]);
+  };
+  const page = useScopedQuery(['redirects', 'list', q, cursor ?? ''], () =>
+    client.listRedirects({ q, limit: 100, ...(cursor ? { cursor } : {}) }),
+  );
+  const analysisQuery = useScopedQuery(['redirects', 'analysis'], () => client.analyzeRedirects());
+  const analysis = analysisQuery.data;
+  const config = useScopedQuery(['space-config'], () => client.getSpaceConfig());
   const items = page.data?.items ?? [];
-  const reload = () => invalidate(['redirects']);
+  const reload = async () => {
+    setCursors([]);
+    await invalidate(['redirects']);
+  };
 
   const act = async (work: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -97,10 +111,17 @@ export function Redirects(props: { client: ManagementClient }) {
 
   const chains = analysis?.chains ?? [];
   const loops = analysis?.loops ?? [];
-  const empty = page.data !== undefined && items.length === 0 && !q;
+  const empty = page.data !== undefined && items.length === 0 && !q && !cursor && !page.error;
 
   return (
     <div className="space-y-4">
+      {analysisQuery.error && !page.error && (
+        <ListReadError
+          resource="redirect analysis"
+          error={analysisQuery.error}
+          retry={analysisQuery.refetch}
+        />
+      )}
       {loops.length > 0 && (
         <Alert variant="warning">
           <AlertTitle>Redirects loop</AlertTitle>
@@ -173,17 +194,23 @@ export function Redirects(props: { client: ManagementClient }) {
             </div>
           }
         >
-          <ListToolbar summary={`${items.length} shown`}>
+          <ListToolbar summary={page.data && !page.error ? `${items.length} shown` : undefined}>
             <ListSearch
               label="Search redirects"
               placeholder="Search paths and notes"
               value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onClear={() => setQ('')}
+              onChange={(e) => search(e.target.value)}
+              onClear={() => search('')}
             />
           </ListToolbar>
-          {items.length === 0 && page.data !== undefined ? (
-            <CatalogEmpty onClear={() => setQ('')}>No redirects match “{q}”.</CatalogEmpty>
+          {page.error ? (
+            <ListReadError resource="redirects" error={page.error} retry={page.refetch} />
+          ) : !page.data ? (
+            <LoadingStatus>Loading redirects…</LoadingStatus>
+          ) : items.length === 0 && cursor ? (
+            <p className="px-4 py-3">No redirects on this page.</p>
+          ) : items.length === 0 ? (
+            <CatalogEmpty onClear={() => search('')}>No redirects match “{q}”.</CatalogEmpty>
           ) : (
             <Catalog aria-label="Redirects" aria-busy={page.isFetching} className="pt-0">
               {items.map((r) => (
@@ -258,10 +285,28 @@ export function Redirects(props: { client: ManagementClient }) {
               ))}
             </Catalog>
           )}
-          {page.data?.nextCursor && (
-            <p className="px-4 py-3 text-muted-foreground text-ui">
-              Showing the first {items.length}. Search to narrow the list.
-            </p>
+          {(cursor || page.data?.nextCursor) && (
+            <nav aria-label="Redirect pages" className="flex gap-2 px-4 py-3">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!cursor}
+                onClick={() => setCursors((pages) => pages.slice(0, -1))}
+              >
+                Previous page
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!page.data?.nextCursor || !!page.error}
+                onClick={() => {
+                  const next = page.data?.nextCursor;
+                  if (next) setCursors((pages) => [...pages, next]);
+                }}
+              >
+                Next page
+              </Button>
+            </nav>
           )}
         </Section>
       )}
@@ -271,7 +316,14 @@ export function Redirects(props: { client: ManagementClient }) {
           open
           onOpenChange={(open) => !open && setEditing(null)}
           redirect={editing === 'new' ? null : editing}
-          locales={config?.locales ?? []}
+          locales={config.data?.locales ?? []}
+          localeFeedback={
+            config.error ? (
+              <ListReadError resource="locales" error={config.error} retry={config.refetch} />
+            ) : (
+              !config.data && <LoadingStatus>Loading locales…</LoadingStatus>
+            )
+          }
           onSave={async (input) => {
             const { chains: made } =
               editing === 'new'
@@ -315,6 +367,7 @@ export function RedirectDialog(props: {
   onOpenChange: (open: boolean) => void;
   redirect: Redirect | null;
   locales: readonly string[];
+  localeFeedback?: React.ReactNode;
   onSave: (input: RedirectForm) => Promise<void>;
 }) {
   const r = props.redirect;
@@ -455,19 +508,22 @@ export function RedirectDialog(props: {
             {field(
               'locale',
               'Locale',
-              <Select value={locale} onValueChange={setLocale}>
-                <SelectTrigger id={`${id}-locale`} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>All locales</SelectItem>
-                  {props.locales.map((l) => (
-                    <SelectItem key={l} value={l}>
-                      {l}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>,
+              <>
+                {props.localeFeedback}
+                <Select value={locale} onValueChange={setLocale}>
+                  <SelectTrigger id={`${id}-locale`} className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>All locales</SelectItem>
+                    {props.locales.map((l) => (
+                      <SelectItem key={l} value={l}>
+                        {l}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </>,
             )}
           </div>
           {field(
@@ -526,6 +582,7 @@ export function ImportRedirectsDialog(props: {
   // Check is a dry run, a read: it stays closable, where the import itself holds the dialog.
   const [checking, setChecking] = useState(false);
   const check = useStoppable();
+  const [readingFile, setReadingFile] = useState(false);
   const guard = useDiscardGuard({
     saving: busy,
     open: props.open,
@@ -543,6 +600,12 @@ export function ImportRedirectsDialog(props: {
     setProblems(listed.length > 0 ? listed : [said]);
   };
 
+  const resetCheck = () => {
+    check.stop();
+    setChecking(false);
+    setChecked(null);
+    setProblems([]);
+  };
   const dryRun = async () => {
     const signal = check.start();
     setChecking(true);
@@ -573,9 +636,19 @@ export function ImportRedirectsDialog(props: {
 
   const loadFile = async (file: File | undefined) => {
     if (!file) return;
-    setData(await file.text());
-    setFormat(file.name.toLowerCase().endsWith('.json') ? 'json' : 'csv');
-    setChecked(null);
+    resetCheck();
+    setReadingFile(true);
+    try {
+      const contents = await file.text();
+      setData(contents);
+      setFormat(file.name.toLowerCase().endsWith('.json') ? 'json' : 'csv');
+    } catch {
+      setProblems([
+        'Couldn’t read the selected file. Choose it again or paste the redirects below.',
+      ]);
+    } finally {
+      setReadingFile(false);
+    }
   };
 
   return (
@@ -591,11 +664,12 @@ export function ImportRedirectsDialog(props: {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Segmented
+              disabled={busy || readingFile}
               aria-label="Format"
               value={format}
               onValueChange={(v) => {
                 setFormat(v as 'csv' | 'json');
-                setChecked(null);
+                resetCheck();
               }}
             >
               {FORMATS.map((f) => (
@@ -607,6 +681,7 @@ export function ImportRedirectsDialog(props: {
             <Input
               type="file"
               accept=".csv,.json,text/csv,application/json"
+              disabled={busy || readingFile}
               aria-label="Choose a file"
               className="max-w-64"
               onChange={(e) => void loadFile(e.target.files?.[0])}
@@ -615,6 +690,7 @@ export function ImportRedirectsDialog(props: {
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-data`}>{format === 'csv' ? 'CSV' : 'JSON'}</Label>
             <Textarea
+              disabled={busy || readingFile}
               id={`${id}-data`}
               rows={8}
               className="font-mono text-xs"
@@ -627,10 +703,11 @@ export function ImportRedirectsDialog(props: {
               value={data}
               onChange={(e) => {
                 setData(e.target.value);
-                setChecked(null);
+                resetCheck();
               }}
             />
           </div>
+          {readingFile && <LoadingStatus>Reading file…</LoadingStatus>}
           {problems.length > 0 && (
             // An import that may have gone through can't say this, whatever fails after it.
             <DialogError {...(guard.unconfirmed ? {} : { title: 'Nothing was imported' })}>
@@ -659,7 +736,10 @@ export function ImportRedirectsDialog(props: {
                 {busy ? 'Importing…' : 'Import'}
               </Button>
             ) : (
-              <Button disabled={checking || !data.trim()} onClick={() => void dryRun()}>
+              <Button
+                disabled={checking || readingFile || busy || !data.trim()}
+                onClick={() => void dryRun()}
+              >
                 {checking ? 'Checking…' : 'Check'}
               </Button>
             )}
