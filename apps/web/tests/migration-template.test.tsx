@@ -753,11 +753,21 @@ describe('reopening an approved template', () => {
       stale: 4,
       more: false,
     });
+    // The template can arrive before the caller's permissions.
+    let allow!: () => void;
+    client.getSpaceAccess.mockReturnValueOnce(
+      new Promise((resolve) => {
+        allow = () => resolve({ scopes: ALL, subject: 'me' });
+      }),
+    );
     open();
     expect(await screen.findByText('4 pages to transform.')).toBeTruthy();
     expect(screen.getByText('1 page loaded from an earlier version, left as it is.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Transform until done' })).toBeNull();
+    allow();
     expect(
-      (screen.getByRole('button', { name: 'Transform until done' }) as HTMLButtonElement).disabled,
+      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Transform until done' }))
+        .disabled,
     ).toBe(false);
     await press('Load until done');
     expect(
