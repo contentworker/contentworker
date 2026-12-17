@@ -97,7 +97,9 @@ Over the API, all of these need `space:admin` and live under `/spaces/{space}`:
 
 A role can be named by id or by preset (`viewer`, `approver`, `editor`, `manager`, `admin`). Custom
 roles are created and edited at `/spaces/{space}/roles`; see [Roles](/guides/api-keys/#roles). The
-MCP server has `role_presets_list`, `team_list` and `role_preset_assign`.
+MCP server has `role_presets_list`, `role_clone` and `role_preset_assign`. Use `team_list` to
+read the team, `team_member_add`, `team_member_update` and `team_member_remove` to manage people,
+and `team_access_update` to set `ssoOnly`.
 
 Giving someone access is a person's act. A personal access token or an app connected with OAuth
 gets a 403 adding a person, changing a person's role, turning someone back on, widening a role
@@ -109,7 +111,7 @@ Every person has a `version`, 1 when added and one more at each change, which `G
 undoes a change someone else made after you read the person: if an admin turned their access off
 in between, a rename keeps it off, and if they were removed, the answer is a `404` and they stay
 removed. To have your change refused instead when anything changed since you read the person, send
-the `version` you read as `expectedVersion` (also on `role_preset_assign` with a `memberId`): the
+the `version` you read as `expectedVersion` (also on `team_member_update` and `role_preset_assign` with a `memberId`): the
 answer is a `409` naming the version in force, with nothing changed.
 
 ## What a restricted role sees

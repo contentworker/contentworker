@@ -106,7 +106,7 @@ With `search:read`, call `delivered_search` with `query`, optional `topK` and a 
 | Bulk jobs | `bulk_job_start`, `bulk_job_set_fields`, `bulk_job_status`, `bulk_job_report`, `bulk_job_cancel` |
 | Workflows | `workflow_list`, `workflow_get`, `workflow_define_steps`, `workflow_delete`, `workflow_entry_state`, `workflow_save_draft`, `workflow_validate`, `workflow_publish`, `workflow_versions`, `workflow_settings_get`, `workflow_settings_set`, `workflow_copilot`, `workflow_run_start`, `workflow_run_get`, `workflow_run_list`, `workflow_run_cancel`, `workflow_task_list`, `workflow_task_get`, `workflow_task_decide`, `workflow_event_deliver` |
 | Releases | `releases_create`, `releases_add_entry`, `releases_remove_entry`, `releases_delete`, `releases_get`, `releases_list`, `releases_publish`, `schedule_action`, `scheduled_actions_list`, `scheduled_action_cancel` |
-| Team and roles | `auth_me` (what your role lets you do in a space, field rules included), `team_list`, `role_presets_list`, `role_preset_assign`, `roles_list`, `role_get`, `role_create`, `role_update`, `role_delete`, `invites_list`, `invite_get`, `invite_create`, `invite_resend`, `invite_revoke` |
+| Team and roles | `auth_me` (what your role lets you do in a space, field rules included), `team_list`, `team_member_add`, `team_member_update`, `team_member_remove`, `team_access_update`, `role_clone`, `role_presets_list`, `role_preset_assign`, `roles_list`, `role_get`, `role_create`, `role_update`, `role_delete`, `invites_list`, `invite_get`, `invite_create`, `invite_resend`, `invite_revoke` |
 | Plugins | `plugins_list`, `plugin_get`, `plugin_set_enabled`, `plugin_approve_capabilities`, `plugin_get_settings`, `plugin_set_settings` |
 | App operations | `app_operations_list`, `app_operation_invoke`, `app_operation_job_get`, `app_operation_jobs_list`: list and call what installed plugins offer (an async operation returns a job to poll), limited to the operations your key's scopes allow (see [Functions, plugins and extensions](/guides/extending/#call-a-plugins-operations)) |
 | Webhooks | `webhooks_list`, `webhook_create`, `webhook_update`, `webhook_delete`, `webhook_deliveries`, `webhook_test`, `webhook_resend` (`space:admin`; see [Webhooks](/guides/webhooks/#test-and-resend)) |
@@ -128,6 +128,9 @@ refuse a personal access token or an OAuth token minting a key or widening one; 
 `role_preset_assign` refuses such a token a person's role, `role_update` refuses it widening a role
 someone holds, and `invite_create` and `invite_resend` refuse it outright
 ([Team and roles](/guides/team-and-roles/#space-access)).
+
+Personal access and OAuth tokens cannot use `team_member_add`, change a role or restore access
+with `team_member_update`, or turn off single sign-on enforcement with `team_access_update`.
 
 Every tool call that changes something is written to the space's audit log, like a REST write, as
 `MCP <tool>` (`MCP entries_update`) with who made it, the environment and the target id, and for
