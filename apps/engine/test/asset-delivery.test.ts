@@ -15,6 +15,7 @@ import {
   createSpace,
   createVideoAsset,
   deleteAsset,
+  deleteAssetCollection,
   deleteEnvironment,
   finishIngest,
   publishAsset,
@@ -394,6 +395,35 @@ describe('collections and share links in the engine', () => {
     const after = await consume(ctx, await eventsSince(scope, before));
     // Leaving Delivery (or the collection) is purged as a revocation: now and once more later.
     expect(after.revoked).toContain(mediaCollectionTag(spaceId, environmentId, c.id));
+  });
+
+  it('queues one Delivery purge and both media revocations for a collection deleted twice', async () => {
+    const { ctx, scope } = await space();
+    const { id } = await createAssetCollection(ctx, scope, { name: 'Press' });
+    const mark = await lastRowid();
+    await deleteAssetCollection(ctx, scope, id);
+    await expect(deleteAssetCollection(ctx, scope, id)).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const events = await eventsSince(scope, mark);
+    expect(events).toEqual([
+      expect.objectContaining({ type: 'asset_collection.changed', collectionId: id }),
+    ]);
+    const { q, sent } = queues();
+    await sendPurges(q, await consume(ctx, events), () => {});
+    const tag = mediaCollectionTag(scope.spaceId, scope.environmentId, id);
+    expect(sent.filter((m) => m.queue === 'purge')).toMatchObject([
+      {
+        body: {
+          tags: [`cw:${scope.spaceId}:${scope.environmentId}`],
+          refs: [{ ...scope, everything: true, eventIds: [events[0]?.id] }],
+        },
+      },
+    ]);
+    expect(sent.filter((m) => m.queue === 'media-purge')).toEqual([
+      { queue: 'media-purge', body: { tags: [tag] } },
+      { queue: 'media-purge', body: { tags: [tag] }, delaySeconds: REVOCATION_REPURGE_SECONDS },
+    ]);
   });
 
   it('purge a revoked link’s page twice, and split a large purge into bounded messages', async () => {

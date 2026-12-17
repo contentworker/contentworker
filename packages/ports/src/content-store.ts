@@ -1082,7 +1082,10 @@ export interface AssetCollectionRepo {
       description?: string | null;
     },
   ): Promise<void>;
-  /** Deletes the collection and its memberships (never the assets). */
+  /**
+   * Deletes the collection and its memberships, keeping the assets. A collection gone by commit
+   * throws {@link TransactionConflictError} and rolls back the unit.
+   */
   delete(scope: Scope, id: string): Promise<void>;
   /**
    * Appends `assetIds` after the last member, in the order given. Ids already in it, and ids that

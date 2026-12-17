@@ -82,6 +82,19 @@ describe('asset collections', () => {
     expect(changed).toHaveLength(4);
   });
 
+  it('reports a competing delete as not found and announces only the winning delete', async () => {
+    const { id } = await createAssetCollection(ctx, scope, { name: 'Press' });
+    const original = store.withTransaction.bind(store);
+    store.withTransaction = async (fn) => {
+      store.withTransaction = original;
+      await deleteAssetCollection(ctx, scope, id);
+      return original(fn);
+    };
+    await expect(deleteAssetCollection(ctx, scope, id)).rejects.toBeInstanceOf(NotFoundError);
+    expect(await store.assetCollections.get(scope, id)).toBeNull();
+    expect(store.allEvents().filter((e) => e.type === 'asset_collection.changed')).toHaveLength(2);
+  });
+
   it('refuses a bad name or a description past its limit', async () => {
     await expect(createAssetCollection(ctx, scope, { name: '  ' })).rejects.toBeInstanceOf(
       ValidationError,

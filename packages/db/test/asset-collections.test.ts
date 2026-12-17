@@ -9,6 +9,7 @@ import {
   createEnvironment,
   createSpace,
   deleteAsset,
+  deleteAssetCollection,
   listAssetCollectionItems,
   listAssetShareLinkPage,
   publishAsset,
@@ -21,6 +22,7 @@ import {
   unpublishAsset,
   updateAssetCollection,
 } from '@contentworker/application';
+import { NotFoundError } from '@contentworker/domain';
 import { TransactionConflictError } from '@contentworker/ports';
 import { FakeBlobStore, FakePasswordHasher, FixedClock } from '@contentworker/test-kit';
 import { describe, expect, it } from 'vitest';
@@ -405,6 +407,46 @@ it('preserves concurrent patches to different collection fields', async () => {
   expect(updated).toMatchObject({ name: 'Press kit', description: 'new' });
   expect(await store.assetCollections.get(scope, c.id)).toEqual(updated);
 });
+
+async function collectionEventCount(id: string) {
+  const events = await testDb
+    .prepare(
+      "SELECT count(*) n FROM outbox WHERE json_extract(payload,'$.collectionId')=? AND type='asset_collection.changed'",
+    )
+    .bind(id)
+    .first<{ n: number }>();
+  return events?.n;
+}
+
+it('commits only one collection deletion and purge event when another delete wins before commit', async () => {
+  const { ctx, scope, upload } = await harness();
+  const collection = await createAssetCollection(ctx, scope, { name: 'Press' });
+  const asset = await upload('logo.png');
+  await addToAssetCollection(ctx, scope, collection.id, [asset.id]);
+
+  // Queue the losing batch, then let another request commit before D1 runs it.
+  const losing: AppContext = {
+    ...ctx,
+    store: {
+      ...store,
+      withTransaction: (fn) =>
+        store.withTransaction(async (tx) => {
+          const result = await fn(tx);
+          await deleteAssetCollection(ctx, scope, collection.id);
+          return result;
+        }),
+    },
+  };
+  await expect(deleteAssetCollection(losing, scope, collection.id)).rejects.toBeInstanceOf(
+    NotFoundError,
+  );
+  expect(await store.assetCollections.get(scope, collection.id)).toBeNull();
+  expect(await store.assetCollections.collectionsOf(scope, asset.id, 10)).toEqual([]);
+  expect(await store.assets.get(scope, asset.id)).not.toBeNull();
+  // Creation, adding the asset and one deletion.
+  expect(await collectionEventCount(collection.id)).toBe(3);
+});
+
 it('counts a concurrent membership change and announces it only once', async () => {
   const { ctx, scope, upload } = await harness();
   const collection = await createAssetCollection(ctx, scope, { name: 'Press' });
@@ -436,13 +478,7 @@ it('counts a concurrent membership change and announces it only once', async () 
       change === 'add' ? [asset.id] : [],
     );
   }
-  const events = await testDb
-    .prepare(
-      "SELECT count(*) n FROM outbox WHERE json_extract(payload,'$.collectionId')=? AND type='asset_collection.changed'",
-    )
-    .bind(collection.id)
-    .first();
-  expect(events?.n).toBe(3);
+  expect(await collectionEventCount(collection.id)).toBe(3);
 });
 it('pages past 200 active share links on one target with identical timestamps', async () => {
   const { ctx, scope } = await harness();
