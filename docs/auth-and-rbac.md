@@ -231,7 +231,8 @@ their role.
 | `PUT /spaces/:space/api-keys/:id/role` | Rebind a key `{ role }` (`null` unbinds it to its kind's defaults) |
 | `PUT /spaces/:space/access-settings`   | `{ ssoOnly }`                                                      |
 
-All need `space:admin`. MCP: `role_presets_list`, `team_list`, `role_preset_assign`, and
+All need `space:admin`. MCP offers `role_presets_list`, `role_clone`, `role_preset_assign`,
+`team_list`, `team_member_add`, `team_member_update`, `team_member_remove`, `team_access_update`, and
 `api_key_update` for `PUT …/api-keys/:id/role`. In the admin:
 Settings → Access → Space access.
 
@@ -252,7 +253,7 @@ turned their access off or changed their role can't write the old state back.
   with `details: { version }` (the version in force) and nothing written. The delegated-bearer
   refusals (a role change, re-enabling someone) and the last-admin check run first, against the
   person as stored now, so a stale change is refused only when it would otherwise be allowed.
-- **`role_preset_assign`** with `memberId` takes the same optional `expectedVersion` (refused with
+- **`team_member_update`** and **`role_preset_assign`** with `memberId` take the same optional `expectedVersion` (refused with
   a `keyId`: a key has no version).
 - **Removing** a person rides the version the last-admin check read; a change landing in between
   is read and checked again.

@@ -74,6 +74,8 @@ const TOOL_TARGET_TYPES: readonly (readonly [RegExp, string])[] = [
   [/^environment_create$/, 'environment'],
   [/^import_start_job$/, 'job'],
   [/^taxonomy_\w+_scheme$/, 'scheme'],
+  [/^team_member_/, 'member'],
+  [/^team_access_/, 'space'],
   [/^tasks?_/, 'task'],
   [/^environment_alias_/, 'environment_alias'],
   [/^function_/, 'function'],

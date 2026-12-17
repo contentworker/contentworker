@@ -1,8 +1,8 @@
 /**
  * The team (people + keys with their roles), the built-in role presets, and a space's sign-in
  * settings. Mounted after `managementRoutes`, whose `/spaces/*` principal and audit middleware
- * cover these routes too. The same use-cases back the MCP tools (`role_presets_list`,
- * `team_list`, `role_preset_assign`).
+ * cover these routes too. The same use-cases back the MCP tools in
+ * `mcp/tools/roles.ts` and `mcp/tools/api-keys.ts`.
  */
 import {
   addMember,

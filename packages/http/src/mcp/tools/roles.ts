@@ -1,17 +1,28 @@
 import {
+  addMember,
   assignRolePreset,
+  cloneRole,
   createRole,
   deleteRole,
   getRole,
   listRolePresets,
   listRoles,
   listTeam,
+  removeMember,
+  setSsoOnly,
   spaceAccessFor,
+  updateMember,
   updateRole,
 } from '@contentworker/application';
 import { ROLE_PRESETS, SCOPES, ValidationError } from '@contentworker/domain';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import {
+  accessSettingsBody,
+  addMemberBody,
+  cloneRoleBody,
+  updateMemberBody,
+} from '../../api/routes/team';
 import { grantShape, ok, scopeArgs, scopeOf, type ToolContext, toolSchema } from './shared';
 
 export function registerRoleTools(server: McpServer, t: ToolContext): void {
@@ -186,7 +197,92 @@ export function registerRoleTools(server: McpServer, t: ToolContext): void {
     },
     async (args) => {
       guard(SCOPES.spaceAdmin, scopeOf(args));
-      return ok(await listTeam(ctx, scopeOf(args).spaceId, accessPolicy));
+      return ok({
+        ...(await listTeam(ctx, scopeOf(args).spaceId, accessPolicy)),
+        sso: accessPolicy.sso,
+      });
+    },
+  );
+
+  server.registerTool(
+    'role_clone',
+    {
+      description: 'Copy a preset or custom role by ID into a new editable role.',
+      inputSchema: toolSchema('role_clone', () =>
+        cloneRoleBody.extend({ id: z.string(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      const role = await cloneRole(ctx, scope.spaceId, args.id, args.name);
+      t.auditTarget.set(args, role.id);
+      return ok(role);
+    },
+  );
+
+  server.registerTool(
+    'team_member_add',
+    {
+      description:
+        'Add a person by email with a role ID or preset. Personal access and OAuth tokens cannot add people.',
+      inputSchema: toolSchema('team_member_add', () => addMemberBody.extend(scopeArgs)),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      const member = await addMember(ctx, scope.spaceId, args, principal);
+      t.auditTarget.set(args, member.id);
+      return ok(member);
+    },
+  );
+
+  server.registerTool(
+    'team_member_update',
+    {
+      description:
+        'Change a person’s name, role or disabled status. Send expectedVersion from team_list to reject stale edits. Personal access and OAuth tokens cannot change roles or restore access.',
+      inputSchema: toolSchema('team_member_update', () =>
+        updateMemberBody.extend({ id: z.string(), ...scopeArgs }),
+      ),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      return ok(await updateMember(ctx, scope.spaceId, args.id, args, accessPolicy, principal));
+    },
+  );
+
+  server.registerTool(
+    'team_member_remove',
+    {
+      description: 'Remove a person from the space. Refused for the last active administrator.',
+      inputSchema: toolSchema('team_member_remove', () =>
+        z.object({ id: z.string(), ...scopeArgs }),
+      ),
+      annotations: { destructiveHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      await removeMember(ctx, scope.spaceId, args.id, accessPolicy);
+      return ok({ removed: args.id });
+    },
+  );
+
+  server.registerTool(
+    'team_access_update',
+    {
+      description:
+        'Require single sign-on for the space with ssoOnly. Enabling it disables the setup credential and requires a person with administrator access. Personal access and OAuth tokens cannot turn it off.',
+      inputSchema: toolSchema('team_access_update', () => accessSettingsBody.extend(scopeArgs)),
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      const settings = await setSsoOnly(ctx, scope.spaceId, args.ssoOnly, accessPolicy, principal);
+      t.auditTarget.set(args, scope.spaceId);
+      return ok(settings);
     },
   );
 

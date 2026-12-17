@@ -61,6 +61,68 @@ describe('MCP role presets and team tools', () => {
     await createSpace(deps.ctx, { spaceId: SPACE, name: 'S', defaultLocale: 'en-US' });
   });
 
+  it('clones a role and saves, versions and removes a person with that role', async () => {
+    const client = await connect({ ...deps, accessPolicy: { sso: true } }, admin);
+    const call = (name: string, args: Record<string, unknown>) =>
+      client.callTool({ name, arguments: { space: SPACE, ...args } });
+    const source = await presetRoleId(deps.ctx, SPACE, 'editor');
+    const role = payload(await call('role_clone', { id: source, name: 'Authors' })) as {
+      id: string;
+    };
+    expect(role.id).not.toBe(source);
+    expect(await deps.ctx.store.roles.get(SPACE, role.id)).toMatchObject({
+      name: 'Authors',
+      version: 1,
+    });
+    expect((await call('role_clone', { id: 'missing' })).isError).toBe(true);
+    const args = { email: 'author@example.com', role: role.id };
+    const { id } = payload(await call('team_member_add', args)) as { id: string };
+    expect((await call('team_member_add', args)).isError).toBe(true);
+    const stored = () => deps.ctx.store.members.get(SPACE, id);
+    expect(await stored()).toMatchObject({ roleId: role.id, version: 1 });
+    await call('team_member_update', { id, disabled: true, expectedVersion: 1 });
+    const stale = await call('team_member_update', { id, disabled: false, expectedVersion: 1 });
+    expect(stale.isError).toBe(true);
+    expect(await stored()).toMatchObject({ disabled: true, version: 2 });
+    await call('team_member_remove', { id });
+    expect(await stored()).toBeFalsy();
+    expect((await call('team_member_remove', { id })).isError).toBe(true);
+    const rows = await deps.ctx.store.audit.list(SPACE, {});
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ action: 'MCP role_clone', targetId: role.id }),
+        expect.objectContaining({
+          action: 'MCP team_member_add',
+          targetType: 'member',
+          targetId: id,
+        }),
+      ]),
+    );
+  });
+
+  it('requires a sign-in admin for SSO only and preserves the last admin', async () => {
+    const client = await connect({ ...deps, accessPolicy: { sso: true } }, admin);
+    const enable = () =>
+      client.callTool({ name: 'team_access_update', arguments: { ssoOnly: true } });
+    expect((await enable()).isError).toBe(true);
+    const { id } = await addMember(
+      deps.ctx,
+      SPACE,
+      { email: 'admin@example.com', role: 'admin' },
+      'system',
+    );
+    expect((await enable()).isError).toBeFalsy();
+    expect((await client.callTool({ name: 'team_member_remove', arguments: { id } })).isError).toBe(
+      true,
+    );
+    expect(payload(await client.callTool({ name: 'team_list', arguments: {} }))).toMatchObject({
+      sso: true,
+      settings: { ssoOnly: true },
+      people: [{ id }],
+      adminCount: 1,
+    });
+  });
+
   it('lists the presets in order with their seeded role ids', async () => {
     const client = await connect(deps, admin);
     const presets = payload(
@@ -124,6 +186,17 @@ describe('MCP role presets and team tools', () => {
     for (const name of ['role_presets_list', 'team_list']) {
       expect((await client.callTool({ name, arguments: {} })).isError).toBe(true);
     }
+    for (const [name, args] of [
+      ['role_clone', { id: await presetRoleId(deps.ctx, SPACE, 'editor') }],
+      ['team_member_add', { email: 'admin@example.com', role: 'admin' }],
+      ['team_member_update', { id: 'x', name: 'Changed' }],
+      ['team_member_remove', { id: 'x' }],
+      ['team_access_update', { ssoOnly: false }],
+    ] as const) {
+      const denied = await client.callTool({ name, arguments: args });
+      expect(denied.isError).toBe(true);
+      expect(JSON.stringify(denied.content)).toContain('space:admin');
+    }
     const res = await client.callTool({
       name: 'role_preset_assign',
       arguments: { keyId: 'x', preset: 'admin' },
@@ -157,6 +230,15 @@ describe('MCP role presets and team tools', () => {
       { ...person, issuance: 'oauth' as const, clientId: 'client-1' },
     ]) {
       const client = await connect(deps, bearer);
+      for (const [name, args] of [
+        ['team_member_add', { email: 'new@example.com', role: 'admin' }],
+        ['team_member_update', { id: grace.id, role: 'admin' }],
+        ['team_access_update', { ssoOnly: false }],
+      ] as const) {
+        const denied = await client.callTool({ name, arguments: args });
+        expect(denied.isError).toBe(true);
+        expect(JSON.stringify(denied.content)).toMatch(/personal access token or OAuth token/);
+      }
       const assigned = await client.callTool({ name: 'role_preset_assign', arguments: promote });
       expect(assigned.isError).toBe(true);
       expect(JSON.stringify(assigned.content)).toMatch(
