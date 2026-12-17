@@ -131,11 +131,12 @@ export async function deleteAssetCollection(
   scope: Scope,
   id: string,
 ): Promise<void> {
-  await collectionOrThrow(ctx, scope, id);
-  await ctx.store.withTransaction(async (tx) => {
-    await tx.assetCollections.delete(scope, id);
-    await announce(ctx, tx, scope, id);
-  });
+  await gone(id, () =>
+    ctx.store.withTransaction(async (tx) => {
+      await tx.assetCollections.delete(scope, id);
+      await announce(ctx, tx, scope, id);
+    }),
+  );
 }
 
 /** Recompute the delta if another writer changed the membership before our batch committed. */

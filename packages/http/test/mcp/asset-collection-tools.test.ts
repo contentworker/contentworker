@@ -101,6 +101,7 @@ describe('collection, share, upload and zip tools (MCP), on the HTTP routes’ u
     const list = (await call('asset_collections_list')).body as { items: { name: string }[] };
     expect(list.items.map((x) => x.name)).toEqual(['Renamed']);
     expect((await call('asset_collections_delete', { id: c.id })).body).toEqual({ deleted: c.id });
+    expect((await call('asset_collections_delete', { id: c.id })).isError).toBe(true);
   });
 
   it('holds the same scopes as REST: reading needs preview:read, changing content:write', async () => {

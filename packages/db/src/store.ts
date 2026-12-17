@@ -2391,6 +2391,9 @@ function makeAssetCollectionRepo(x: Exec): AssetCollectionRepo {
       await writeAll(x, [
         db.delete(i).where(ofCollection(scope, id)),
         db.delete(c).where(and(scopeFilter(c, scope), eq(c.id, id))),
+        // Only the batch that removed the collection can announce its deletion.
+        db.insert(schema.guard).select(sql`SELECT changes() = 1 AS ok`),
+        db.delete(schema.guard),
       ]);
     },
     async addItems(scope, id, assetIds, at, maxItems, expectedChanges) {

@@ -1550,10 +1550,12 @@ export class InMemoryContentStore implements ContentStore {
       });
     },
     delete: async (scope, id) => {
+      const key = `${scopeKey(scope)}::${id}`;
+      if (!this.collectionData.has(key)) throw new TransactionConflictError();
       for (const m of this.membersOf(scope, id)) {
-        this.collectionItemData.delete(`${scopeKey(scope)}::${id}::${m.assetId}`);
+        this.collectionItemData.delete(`${key}::${m.assetId}`);
       }
-      this.collectionData.delete(`${scopeKey(scope)}::${id}`);
+      this.collectionData.delete(key);
     },
     addItems: async (scope, id, assetIds, at, maxItems, expectedChanges) => {
       const key = `${scopeKey(scope)}::${id}`;

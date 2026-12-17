@@ -102,6 +102,7 @@ describe('collections over HTTP', () => {
     );
     expect(list.items.map((x) => x.name)).toEqual(['Kit']);
     expect((await send(h, 'DELETE', `/asset-collections/${c.id}`)).status).toBe(204);
+    expect((await send(h, 'DELETE', `/asset-collections/${c.id}`)).status).toBe(404);
     expect((await send(h, 'GET', `/asset-collections/${c.id}`)).status).toBe(404);
   });
 
