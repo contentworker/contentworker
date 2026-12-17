@@ -12,6 +12,7 @@ import {
   deleteAssetCollection,
   deleteAssetRendition,
   getAssetCollection,
+  getAssetRendition,
   getAssetShareLink,
   getAssetZip,
   getDeliveredCollection,
@@ -669,6 +670,22 @@ export function registerAssetCollectionTools(server: McpServer, t: ToolContext):
     async (args) => {
       guard(SCOPES.assetsRead, scopeOf(args));
       return ok({ items: await listAssetRenditions(ctx, scopeOf(args)) });
+    },
+  );
+
+  server.registerTool(
+    'asset_renditions_get',
+    {
+      description: 'Read a rendition preset by name in this space.',
+      inputSchema: toolSchema('asset_renditions_get', () =>
+        z.object({ name: z.string(), ...scopeArgs }),
+      ),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.assetsRead, scope);
+      return ok(await getAssetRendition(ctx, scope, args.name));
     },
   );
 

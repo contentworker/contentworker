@@ -1,5 +1,6 @@
 import {
   approvePluginCapabilities,
+  getPlugin,
   getPluginSettings,
   listPlugins,
   setPluginEnabled,
@@ -8,6 +9,7 @@ import {
 import { SCOPES } from '@contentworker/domain';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { pluginSummary } from '../../plugin-summary';
 import { ok, scopeArgs, scopeOf, type ToolContext, toolSchema } from './shared';
 
 export function registerPluginTools(server: McpServer, t: ToolContext): void {
@@ -28,6 +30,21 @@ export function registerPluginTools(server: McpServer, t: ToolContext): void {
     async (args) => {
       guard(SCOPES.spaceAdmin, scopeOf(args));
       return ok(await listPlugins(ctx, scopeOf(args).spaceId));
+    },
+  );
+
+  server.registerTool(
+    'plugin_get',
+    {
+      description:
+        'Read an installed plugin by ID, including requested, approved and effective capabilities.',
+      inputSchema: toolSchema('plugin_get', () => z.object({ id: z.string(), ...scopeArgs })),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      return ok(pluginSummary(await getPlugin(ctx, scope.spaceId, args.id)));
     },
   );
 

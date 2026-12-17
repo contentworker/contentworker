@@ -71,6 +71,11 @@ describe('the role_update tool held to a version', () => {
       }),
     );
     expect(saved).toMatchObject({ name: 'Authors', version: 2 });
+    const read = (space: string) =>
+      client.callTool({ name: 'role_get', arguments: { space, id: role.id } });
+    expect(payload(await read(SPACE))).toEqual(saved);
+    await createSpace(deps.ctx, { spaceId: 'other', name: 'Other', defaultLocale: 'en-US' });
+    expect((await read('other')).isError).toBe(true);
 
     const stale = await client.callTool({
       name: 'role_update',

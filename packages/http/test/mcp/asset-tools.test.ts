@@ -294,6 +294,12 @@ describe('asset library tools (MCP), on the same use-cases as the HTTP routes', 
         await reader_.callTool({ name: 'asset_renditions_list', arguments: { space: SPACE } }),
       ),
     ).toMatchObject({ items: [{ name: 'thumb' }] });
+    const read = () =>
+      reader_.callTool({
+        name: 'asset_renditions_get',
+        arguments: { space: SPACE, name: 'thumb' },
+      });
+    expect(payload(await read())).toMatchObject({ name: 'thumb', width: 300 });
     const denied = await reader_.callTool({
       name: 'asset_renditions_delete',
       arguments: { space: SPACE, name: 'thumb' },
@@ -304,6 +310,7 @@ describe('asset library tools (MCP), on the same use-cases as the HTTP routes', 
       deleted: 'thumb',
     });
     expect(payload(await call('asset_renditions_list', {}))).toEqual({ items: [] });
+    expect((await read()).isError).toBe(true);
   });
 
   it('hands out short-lived signed URLs in asset reads, as REST does', async () => {

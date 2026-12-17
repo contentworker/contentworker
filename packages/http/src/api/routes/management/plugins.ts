@@ -14,6 +14,7 @@ import {
 } from '@contentworker/application';
 import { SCOPES, ValidationError } from '@contentworker/domain';
 import { Hono } from 'hono';
+import { pluginSummary } from '../../../plugin-summary';
 import { type AuthDeps, type AuthVars, requireScope } from '../../auth';
 import { doc } from '../../docs/openapi';
 import * as pluginDocs from '../../docs/schemas/plugins';
@@ -27,7 +28,6 @@ import {
   pluginSettingsBody,
   upgradePluginFromUrlBody,
 } from '../../validation';
-import { pluginSummary } from './shared';
 
 export function pluginsRoutes(deps: AuthDeps): Hono<AuthVars> {
   const { ctx, blob } = deps;

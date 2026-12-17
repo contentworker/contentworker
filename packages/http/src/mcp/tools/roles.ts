@@ -2,6 +2,7 @@ import {
   assignRolePreset,
   createRole,
   deleteRole,
+  getRole,
   listRolePresets,
   listRoles,
   listTeam,
@@ -51,6 +52,20 @@ export function registerRoleTools(server: McpServer, t: ToolContext): void {
   );
 
   server.registerTool(
+    'role_get',
+    {
+      description: 'Read a custom role by ID, including its grants and current version.',
+      inputSchema: toolSchema('role_get', () => z.object({ id: z.string(), ...scopeArgs })),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      const scope = scopeOf(args);
+      guard(SCOPES.spaceAdmin, scope);
+      return ok(await getRole(ctx, scope.spaceId, args.id));
+    },
+  );
+
+  server.registerTool(
     'role_create',
     {
       description:
@@ -85,7 +100,7 @@ export function registerRoleTools(server: McpServer, t: ToolContext): void {
     {
       description:
         'Replace a role definition; keys bound to it pick the change up live. Read it with ' +
-        'roles_list first and send its version as expectedVersion: a save made since is refused ' +
+        'role_get first and send its version as expectedVersion: a save made since is refused ' +
         '(409, naming the version in force), so read it again and show the person what changed. ' +
         'Grants naming a content type twice (`*` included) are refused: merge them into one.',
       inputSchema: toolSchema('role_update', () =>
