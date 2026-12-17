@@ -2920,6 +2920,9 @@ export class InMemoryContentStore implements ContentStore {
         .map(([, r]) => r)
         .filter(
           (r) =>
+            (!query.typeFilter ||
+              query.typeFilter.types.includes(r.contentTypeApiId) ===
+                (query.typeFilter.mode === 'include')) &&
             (!query.entryId || r.entryId === query.entryId) &&
             (!query.workflowId || r.workflowId === query.workflowId) &&
             (!query.status || r.status === query.status),
@@ -3009,6 +3012,9 @@ export class InMemoryContentStore implements ContentStore {
         .map(([, t]) => t)
         .filter(
           (t) =>
+            (!query.typeFilter ||
+              query.typeFilter.types.includes(t.contentTypeApiId) ===
+                (query.typeFilter.mode === 'include')) &&
             (!query.status || t.status === query.status) &&
             (!query.runId || t.runId === query.runId) &&
             (!query.entryId || t.entryId === query.entryId) &&

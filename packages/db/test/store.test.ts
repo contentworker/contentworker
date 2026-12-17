@@ -494,7 +494,12 @@ describe('D1 store (contract)', () => {
       eventType: 'webhook.test',
       resendOf: plain.id,
     });
-    const [resent] = await store.webhooks.listDeliveries(scope, webhookId);
+    // A resend can share a millisecond with the original. Force the tie before limiting.
+    await testDb
+      .prepare('UPDATE webhook_deliveries SET created_at = ? WHERE space_id = ? AND webhook_id = ?')
+      .bind(clock.now().getTime(), scope.spaceId, webhookId)
+      .run();
+    const [resent] = await store.webhooks.listDeliveries(scope, webhookId, { limit: 1 });
     if (!resent) throw new Error('no resend');
     expect(await store.webhooks.getDelivery(scope, webhookId, resent.id)).toEqual(resent);
     expect(resent).toMatchObject({
@@ -795,6 +800,28 @@ describe('D1 store (contract)', () => {
     // Past the list's cap of 200, so the count is shown not to be a capped list.
     for (let n = 0; n < 205; n++) await store.workflowTasks.create(scope, task(n, 'pending'));
     await store.workflowTasks.create(scope, task(999, 'approved'));
+    // The first readable task is past the cap. A wildcard grant with an explicit
+    // exception and a grant naming only that readable type must find the same row.
+    await store.workflowTasks.create(scope, {
+      ...task(1000, 'pending'),
+      contentTypeApiId: 'visible',
+      deadline: '2027-01-01T00:00:00.000Z',
+    });
+    for (const contentGrants of [
+      [{ contentTypeApiId: 'visible', actions: ['read'] }],
+      [
+        { contentTypeApiId: '*', actions: ['read'] },
+        { contentTypeApiId: 'count-type', actions: ['write'] },
+      ],
+    ] as const) {
+      const page = await listWorkflowTasks(
+        ctx,
+        scope,
+        { entryId: 'any', status: 'pending', limit: 1 },
+        { spaceId: scope.spaceId, kind: 'cpa', scopes: [SCOPES.previewRead], contentGrants },
+      );
+      expect(page.map((t) => t.id)).toEqual(['count-task-1000']);
+    }
 
     const { entry } = await createEntry(ctx, scope, {
       contentTypeApiId: 'article',
@@ -1054,6 +1081,34 @@ describe('D1 store (contract)', () => {
         plan: { nodes: { review: { status: 'pending', runs: 0 } } },
       });
       expect(await listWorkflowRuns(ctx, scope, { entryId: entry.id })).toHaveLength(1);
+
+      // A newer run of another type must not consume a restricted reader's only slot.
+      await store.workflowRuns.create(scope, {
+        ...run,
+        id: uuidv7(),
+        entryId: uuidv7(),
+        instanceId: uuidv7(),
+        contentTypeApiId: 'hidden',
+        createdAt: '2026-01-02T00:00:00.000Z',
+      });
+      const visible = await listWorkflowRuns(
+        ctx,
+        scope,
+        { workflowId: v.id, limit: 1 },
+        {
+          ...principal,
+          contentGrants: [{ contentTypeApiId: 'article', actions: ['read'] }],
+        },
+      );
+      expect(visible.map((item) => item.id)).toEqual([run.id]);
+      expect(
+        await listWorkflowRuns(
+          ctx,
+          scope,
+          { workflowId: v.id },
+          { ...principal, contentGrants: [] },
+        ),
+      ).toEqual([]);
 
       // Stale-seq drop and the optimistic-concurrency save.
       await reportRun(ctx, scope, run.id, { seq: 2, status: 'running', vars: { a: 2 } });

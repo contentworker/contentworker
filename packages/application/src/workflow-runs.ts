@@ -20,6 +20,7 @@ import {
   type ContentAction,
   canAccessContentType,
   capReason,
+  contentActionsFor,
   EARLY_EVENT_CAP,
   EARLY_EVENT_TTL_MS,
   type EarlyEvent,
@@ -63,6 +64,7 @@ import {
   type WorkflowEngine,
   type WorkflowRunQuery,
   type WorkflowTaskQuery,
+  type WorkflowTypeFilter,
 } from '@contentworker/ports';
 import { decideAgentReview } from './agent-reviews';
 import { recordAudit } from './audit';
@@ -1014,6 +1016,17 @@ export async function cancelWorkflowRun(
 const readable = (principal: Principal | undefined, contentTypeApiId: string) =>
   !principal || canAccessContentType(principal, 'read', contentTypeApiId);
 
+// Filter before the list cap so inaccessible rows cannot crowd out visible
+// work. Keep historical types in scope even after their model is deleted.
+function workflowTypeFilter(principal?: Principal): WorkflowTypeFilter | undefined {
+  if (!principal?.contentGrants) return undefined;
+  const { types, others } = contentActionsFor(principal);
+  const wildcard = others.includes('read');
+  const exceptions = Object.keys(types).filter((id) => types[id]?.includes('read') !== wildcard);
+  if (wildcard && !exceptions.length) return undefined;
+  return { mode: wildcard ? 'exclude' : 'include', types: exceptions };
+}
+
 export async function getWorkflowRun(
   ctx: AppContext,
   scope: Scope,
@@ -1029,10 +1042,13 @@ export async function getWorkflowRun(
 export async function listWorkflowRuns(
   ctx: AppContext,
   scope: Scope,
-  query: WorkflowRunQuery = {},
+  query: Omit<WorkflowRunQuery, 'typeFilter'> = {},
   principal?: Principal,
 ): Promise<WorkflowRun[]> {
-  const runs = await ctx.store.workflowRuns.list(scope, query);
+  const runs = await ctx.store.workflowRuns.list(scope, {
+    ...query,
+    typeFilter: workflowTypeFilter(principal),
+  });
   return runs.filter((r) => readable(principal, r.contentTypeApiId));
 }
 
@@ -1073,10 +1089,13 @@ export async function getWorkflowTask(
 export async function listWorkflowTasks(
   ctx: AppContext,
   scope: Scope,
-  query: WorkflowTaskQuery = {},
+  query: Omit<WorkflowTaskQuery, 'typeFilter'> = {},
   principal?: Principal,
 ): Promise<WorkflowTask[]> {
-  const tasks = await ctx.store.workflowTasks.list(scope, query);
+  const tasks = await ctx.store.workflowTasks.list(scope, {
+    ...query,
+    typeFilter: workflowTypeFilter(principal),
+  });
   return tasks.filter((t) => readable(principal, t.contentTypeApiId));
 }
 

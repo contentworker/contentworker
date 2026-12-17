@@ -34,21 +34,42 @@ export function workflowManagementRoutes(deps: AuthDeps): Hono<AuthVars> {
   );
   // Graph workflows: create, drafts, versions, validation, copilot, runs, tasks, settings.
   app.route('/', workflowRoutes(deps));
-  app.get(`${BASE}/workflows/:id`, requireScope(SCOPES.previewRead), async (c) =>
-    c.json(await getWorkflow(ctx, scopeOf(c), c.req.param('id'))),
+  app.get(
+    `${BASE}/workflows/:id`,
+    doc('Workflows', 'Read a workflow definition', { ok: workflowDocs.workflow }),
+    requireScope(SCOPES.previewRead),
+    async (c) => c.json(await getWorkflow(ctx, scopeOf(c), c.req.param('id'))),
   );
-  app.delete(`${BASE}/workflows/:id`, requireScope(SCOPES.contentManage), async (c) => {
-    await deleteWorkflow(ctx, scopeOf(c), c.req.param('id'));
-    return c.body(null, 204);
-  });
-  app.get(`${BASE}/entries/:id/workflow`, requireScope(SCOPES.previewRead), async (c) => {
-    await authorizeEntryRead(c, c.req.param('id'));
-    return c.json(await getEntryWorkflowState(ctx, scopeOf(c), c.req.param('id')));
-  });
+  app.delete(
+    `${BASE}/workflows/:id`,
+    doc('Workflows', 'Delete the definition and retain published versions for pinned runs', {
+      status: 204,
+    }),
+    requireScope(SCOPES.contentManage),
+    async (c) => {
+      await deleteWorkflow(ctx, scopeOf(c), c.req.param('id'));
+      return c.body(null, 204);
+    },
+  );
+  app.get(
+    `${BASE}/entries/:id/workflow`,
+    doc('Workflows', 'Read the current step, or null if unset or the definition was deleted', {
+      ok: workflowDocs.entryState.nullable(),
+    }),
+    requireScope(SCOPES.previewRead),
+    async (c) => {
+      await authorizeEntryRead(c, c.req.param('id'));
+      return c.json(await getEntryWorkflowState(ctx, scopeOf(c), c.req.param('id')));
+    },
+  );
   // The transition's required scope is data-driven by the target step, so the
   // base guard is only previewRead; transitionEntry enforces the step's scope.
   app.post(
     `${BASE}/entries/:id/workflow/transition`,
+    doc('Workflows', 'Move an entry into a workflow step', {
+      body: transitionBody,
+      ok: workflowDocs.entryState,
+    }),
     requireScope(SCOPES.previewRead),
     async (c) => {
       const body = await parseBody(c, transitionBody);

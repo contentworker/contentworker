@@ -88,6 +88,7 @@ const TOOL_TARGET_TYPES: readonly (readonly [RegExp, string])[] = [
   [/^taxonomy_\w+_tag$/, 'tag'],
   [/^taxonomy_\w+_concept$/, 'concept'],
   [/^taxonomy_set_concept_broader$/, 'concept'],
+  [/^workflow_(define_steps|delete)$/, 'workflow'],
   [/^webhooks?_/, 'webhook'],
 ];
 

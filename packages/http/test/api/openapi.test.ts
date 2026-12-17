@@ -130,6 +130,32 @@ describe('OpenAPI spec + docs UI', () => {
     });
   });
 
+  it('documents workflow definition, deletion, transition, task and settings responses', async () => {
+    const spec = (await (await makeApp().request('/openapi.json')).json()) as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    const base = '/spaces/{space}/environments/{env}';
+    const property = (key: string) => ({
+      content: { 'application/json': { schema: { properties: { [key]: expect.anything() } } } },
+    });
+    for (const [path, key] of [
+      ['workflows/{id}', 'latestVersion'],
+      ['workflow-tasks/{id}', 'runId'],
+      ['workflow-settings', 'separateDuties'],
+    ] as const) {
+      expect(spec.paths[`${base}/${path}`]?.get).toMatchObject({
+        responses: { 200: property(key) },
+      });
+    }
+    expect(spec.paths[`${base}/workflows/{id}`]?.delete).toMatchObject({
+      responses: { 204: expect.anything() },
+    });
+    expect(spec.paths[`${base}/entries/{id}/workflow/transition`]?.post).toMatchObject({
+      requestBody: property('toStepId'),
+      responses: { 200: property('currentStepId') },
+    });
+  });
+
   it('describes the XML sitemap response and its required site base', async () => {
     const spec = (await (await makeApp().request('/openapi.json')).json()) as {
       paths: Record<

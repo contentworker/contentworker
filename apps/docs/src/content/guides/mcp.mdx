@@ -104,7 +104,7 @@ With `search:read`, call `delivered_search` with `query`, optional `topK` and a 
 | Environments | `environment_aliases_list`, `environment_create`, `environment_alias_set`, `environment_alias_delete`, `environments_compare`, `environments_merge`, `promotion_request`, `promotion_list`, `promotion_get`, `promotion_approve`, `promotion_reject`, `environment_delete`, `delivery_cache_refresh` (refresh the environment's Delivery cache, as a publish does; `content:publish`, once a minute) |
 | Import, export and clone | `import_sources`, `import_analyze`, `import_execute`, `import_start_job`, `space_export_analyze`, `space_export_import`, `environment_export`, `environment_import`, `environment_clone` |
 | Bulk jobs | `bulk_job_start`, `bulk_job_set_fields`, `bulk_job_status`, `bulk_job_report`, `bulk_job_cancel` |
-| Workflows | `workflow_list`, `workflow_save_draft`, `workflow_validate`, `workflow_publish`, `workflow_versions`, `workflow_settings_set`, `workflow_copilot`, `workflow_run_start`, `workflow_run_get`, `workflow_run_list`, `workflow_run_cancel`, `workflow_task_list`, `workflow_task_decide`, `workflow_event_deliver` |
+| Workflows | `workflow_list`, `workflow_get`, `workflow_define_steps`, `workflow_delete`, `workflow_entry_state`, `workflow_save_draft`, `workflow_validate`, `workflow_publish`, `workflow_versions`, `workflow_settings_get`, `workflow_settings_set`, `workflow_copilot`, `workflow_run_start`, `workflow_run_get`, `workflow_run_list`, `workflow_run_cancel`, `workflow_task_list`, `workflow_task_get`, `workflow_task_decide`, `workflow_event_deliver` |
 | Releases | `releases_create`, `releases_add_entry`, `releases_remove_entry`, `releases_delete`, `releases_get`, `releases_list`, `releases_publish`, `schedule_action`, `scheduled_actions_list`, `scheduled_action_cancel` |
 | Team and roles | `auth_me` (what your role lets you do in a space, field rules included), `team_list`, `role_presets_list`, `role_preset_assign`, `roles_list`, `role_create`, `role_update`, `role_delete`, `invites_list`, `invite_get`, `invite_create`, `invite_resend`, `invite_revoke` |
 | Plugins | `plugins_list`, `plugin_set_enabled`, `plugin_approve_capabilities`, `plugin_get_settings`, `plugin_set_settings` |
@@ -146,6 +146,16 @@ To move a concept, pass its `id` and the new parent’s ID as `broaderId` to
 `null` for the top level. Move or delete children before deleting their parent,
 and empty a scheme before deleting it. Read an entry’s current tags and concepts
 with `entries_get_metadata` and its `entryId`.
+
+Use `workflow_get` with `workflowId` to inspect a definition and `workflow_task_get`
+with `taskId` to inspect an approval. `workflow_settings_get` reads the space’s
+separation-of-duties default. `workflow_entry_state` takes `entryId` and returns
+`null` when no step is set or the definition was deleted.
+
+`workflow_define_steps` takes a name and ordered `steps` with `id`, `name` and
+`requiredScope`. It publishes version 1 immediately. Use `workflow_save_draft` for
+a graph you want to review before publishing. `workflow_delete` removes the
+definition by `workflowId` and keeps published versions for runs that use them.
 
 ## Skills
 

@@ -38,6 +38,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { type AuthDeps, type AuthVars, requireScope } from '../auth';
 import { doc } from '../docs/openapi';
+import * as workflowDocs from '../docs/schemas/workflows';
 import {
   cancelWorkflowRunBody,
   createWorkflowBody,
@@ -405,7 +406,7 @@ export function workflowRoutes(deps: AuthDeps): Hono<AuthVars> {
   );
   app.get(
     `${BASE}/workflow-tasks/:id`,
-    doc('Workflows', 'Get a workflow task'),
+    doc('Workflows', 'Get a workflow task', { ok: workflowDocs.task }),
     requireScope(SCOPES.previewRead),
     async (c) =>
       c.json(await getWorkflowTask(ctx, scopeOf(c), c.req.param('id'), c.get('principal'))),
@@ -437,7 +438,7 @@ export function workflowRoutes(deps: AuthDeps): Hono<AuthVars> {
   // --- settings --------------------------------------------------------------
   app.get(
     `${BASE}/workflow-settings`,
-    doc('Workflows', 'Read the space’s workflow settings'),
+    doc('Workflows', 'Read the space’s workflow settings', { ok: workflowDocs.settings }),
     requireScope(SCOPES.previewRead),
     async (c) => c.json(await getWorkflowSettings(ctx, scopeOf(c))),
   );
@@ -445,6 +446,7 @@ export function workflowRoutes(deps: AuthDeps): Hono<AuthVars> {
     `${BASE}/workflow-settings`,
     doc('Workflows', 'Set the space’s workflow settings', {
       body: workflowSettingsBody,
+      ok: workflowDocs.settings,
       description:
         '`separateDuties` is the default for approvals whose node leaves it unset; it applies ' +
         'to approvals opened from then on. Needs `space:admin`.',

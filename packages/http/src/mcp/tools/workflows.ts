@@ -2,11 +2,16 @@ import {
   cancelWorkflowRun,
   createWorkflowDraft,
   decideWorkflowTask,
+  defineWorkflow,
+  deleteWorkflow,
   deliverWorkflowEvent,
   draftWorkflowGraph,
+  getEntryWorkflowState,
+  getWorkflow,
   getWorkflowRun,
   getWorkflowRunTimeline,
   getWorkflowSettings,
+  getWorkflowTask,
   getWorkflowVersion,
   listWorkflowNodeRuns,
   listWorkflowRuns,
@@ -31,6 +36,7 @@ import {
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { requireWorkflowEngine } from '../../api/routes/workflows';
+import { workflowBody } from '../../api/validation';
 import { ok, READ_ONLY, scopeArgs, scopeOf, type ToolContext, toolSchema } from './shared';
 
 export function registerWorkflowTools(server: McpServer, t: ToolContext): void {
@@ -54,6 +60,80 @@ export function registerWorkflowTools(server: McpServer, t: ToolContext): void {
     async (args) => {
       guard(SCOPES.previewRead, scopeOf(args));
       return ok(await listWorkflows(ctx, scopeOf(args)));
+    },
+  );
+
+  server.registerTool(
+    'workflow_get',
+    {
+      description:
+        'Read one workflow definition with its draft graph, steps and latest published version number.',
+      inputSchema: toolSchema('workflow_get', () =>
+        z.object({ workflowId: z.string().min(1), ...scopeArgs }),
+      ),
+      annotations: READ_ONLY,
+    },
+    async (args) => {
+      const s = scopeOf(args);
+      guard(SCOPES.previewRead, s);
+      return ok(await getWorkflow(ctx, s, args.workflowId));
+    },
+  );
+
+  server.registerTool(
+    'workflow_define_steps',
+    {
+      description:
+        'Create an ordered step workflow and immediately publish version 1. For an unpublished graph use workflow_save_draft.',
+      inputSchema: toolSchema('workflow_define_steps', () => workflowBody.extend(scopeArgs)),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (args) => {
+      const s = scopeOf(args);
+      guard(SCOPES.contentManage, s);
+      const workflow = await defineWorkflow(ctx, s, {
+        name: args.name,
+        steps: args.steps,
+      } as Parameters<typeof defineWorkflow>[2]);
+      t.auditTarget.set(args, workflow.id);
+      return ok(workflow);
+    },
+  );
+
+  server.registerTool(
+    'workflow_delete',
+    {
+      description:
+        'Delete a workflow definition. Published versions remain available to pinned runs.',
+      inputSchema: toolSchema('workflow_delete', () =>
+        z.object({ workflowId: z.string().min(1), ...scopeArgs }),
+      ),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    async (args) => {
+      const s = scopeOf(args);
+      guard(SCOPES.contentManage, s);
+      await deleteWorkflow(ctx, s, args.workflowId);
+      t.auditTarget.set(args, args.workflowId);
+      return ok({ deleted: args.workflowId });
+    },
+  );
+
+  server.registerTool(
+    'workflow_entry_state',
+    {
+      description:
+        'Read the entry’s current workflow step, or null when it has no active definition.',
+      inputSchema: toolSchema('workflow_entry_state', () =>
+        z.object({ entryId: z.string().min(1), ...scopeArgs }),
+      ),
+      annotations: READ_ONLY,
+    },
+    async (args) => {
+      const s = scopeOf(args);
+      guard(SCOPES.previewRead, s);
+      await t.authorizeEntryRead(s, args.entryId);
+      return ok(await getEntryWorkflowState(ctx, s, args.entryId));
     },
   );
 
@@ -416,6 +496,22 @@ export function registerWorkflowTools(server: McpServer, t: ToolContext): void {
   );
 
   server.registerTool(
+    'workflow_task_get',
+    {
+      description: 'Read one workflow task by ID, including its status and decision.',
+      inputSchema: toolSchema('workflow_task_get', () =>
+        z.object({ taskId: z.string().min(1), ...scopeArgs }),
+      ),
+      annotations: READ_ONLY,
+    },
+    async (args) => {
+      const s = scopeOf(args);
+      guard(SCOPES.previewRead, s);
+      return ok(await getWorkflowTask(ctx, s, args.taskId, principal));
+    },
+  );
+
+  server.registerTool(
     'workflow_task_decide',
     {
       description:
@@ -443,6 +539,20 @@ export function registerWorkflowTools(server: McpServer, t: ToolContext): void {
           ...(args.note !== undefined ? { note: args.note } : {}),
         }),
       );
+    },
+  );
+
+  server.registerTool(
+    'workflow_settings_get',
+    {
+      description: 'Read the space default for separation of duties on approval steps.',
+      inputSchema: toolSchema('workflow_settings_get', () => z.object(scopeArgs)),
+      annotations: READ_ONLY,
+    },
+    async (args) => {
+      const s = scopeOf(args);
+      guard(SCOPES.previewRead, s);
+      return ok(await getWorkflowSettings(ctx, s));
     },
   );
 

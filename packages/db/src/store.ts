@@ -166,6 +166,7 @@ import type {
   WorkflowRepo,
   WorkflowRunRepo,
   WorkflowTaskRepo,
+  WorkflowTypeFilter,
 } from '@contentworker/ports';
 import { DEFAULT_ASSET_SORT, TransactionConflictError } from '@contentworker/ports';
 import {
@@ -3693,7 +3694,7 @@ function makeWebhookRepo(x: Exec): WebhookRepo {
             eq(schema.webhookDeliveries.webhookId, webhookId),
           ),
         )
-        .orderBy(desc(schema.webhookDeliveries.createdAt))
+        .orderBy(desc(schema.webhookDeliveries.createdAt), desc(schema.webhookDeliveries.id))
         .limit(opts?.limit ?? 50);
       return rows.map(toDeliveryRecord);
     },
@@ -6365,6 +6366,11 @@ function makeWorkflowGraphRepo(x: Exec): WorkflowGraphRepo {
 const ms = (d: Date) => d.getTime();
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
+function workflowTypeCondition(column: SQLiteColumn, filter: WorkflowTypeFilter): SQL {
+  const types = sql`(SELECT value FROM json_each(${JSON.stringify(filter.types)}))`;
+  return filter.mode === 'include' ? sql`${column} IN ${types}` : sql`${column} NOT IN ${types}`;
+}
+
 function makeWorkflowRunRepo(x: Exec): WorkflowRunRepo {
   const db = x.db;
   const r = schema.workflowRuns;
@@ -6466,6 +6472,7 @@ function makeWorkflowRunRepo(x: Exec): WorkflowRunRepo {
     },
     async list(scope, query = {}) {
       const conds: SQL[] = [scopeFilter(r, scope) as SQL];
+      if (query.typeFilter) conds.push(workflowTypeCondition(r.contentTypeApiId, query.typeFilter));
       if (query.entryId) conds.push(eq(r.entryId, query.entryId));
       if (query.workflowId) conds.push(eq(r.workflowId, query.workflowId));
       if (query.status) conds.push(eq(r.status, query.status));
@@ -6670,6 +6677,7 @@ function makeWorkflowTaskRepo(x: Exec): WorkflowTaskRepo {
     },
     async list(scope, query = {}) {
       const conds: SQL[] = [scopeFilter(t, scope) as SQL];
+      if (query.typeFilter) conds.push(workflowTypeCondition(t.contentTypeApiId, query.typeFilter));
       if (query.status) conds.push(eq(t.status, query.status));
       if (query.runId) conds.push(eq(t.runId, query.runId));
       if (query.entryId) conds.push(eq(t.entryId, query.entryId));
