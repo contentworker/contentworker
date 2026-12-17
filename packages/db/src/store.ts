@@ -36,6 +36,7 @@ import {
   type InstalledPlugin,
   isWebhookSendRequest,
   type LocaleSettings,
+  MAX_ASSET_RENDITIONS,
   MAX_MENUS,
   type MemberInvite,
   type Menu,
@@ -2091,6 +2092,20 @@ function makeAssetRenditionRepo(x: Exec): AssetRenditionRepo {
   const t = schema.assetRenditions;
   const byName = (scope: Scope, name: string) =>
     and(eq(t.spaceId, scope.spaceId), eq(t.name, name));
+  const requireOne = (statement: Query) =>
+    writeAll(x, [
+      statement,
+      db.insert(schema.guard).select(sql`SELECT changes() = 1 AS ok`),
+      db.delete(schema.guard),
+    ]);
+  const columns = (r: AssetRendition) => ({
+    width: r.width ?? null,
+    height: r.height ?? null,
+    fit: r.fit ?? null,
+    format: r.format ?? null,
+    quality: r.quality ?? null,
+    updatedAt: new Date(r.updatedAt),
+  });
   return {
     async list(scope) {
       return (await renditionsQuery(db, scope)).map(toAssetRendition);
@@ -2099,29 +2114,26 @@ function makeAssetRenditionRepo(x: Exec): AssetRenditionRepo {
       const [row] = await db.select().from(t).where(byName(scope, name));
       return row ? toAssetRendition(row) : null;
     },
-    async put(scope, r) {
-      const columns = {
-        width: r.width ?? null,
-        height: r.height ?? null,
-        fit: r.fit ?? null,
-        format: r.format ?? null,
-        quality: r.quality ?? null,
-        updatedAt: new Date(r.updatedAt),
-      };
-      await x.write(
-        db
-          .insert(t)
-          .values({
-            spaceId: scope.spaceId,
-            name: r.name,
-            createdAt: new Date(r.createdAt),
-            ...columns,
-          })
-          .onConflictDoUpdate({ target: [t.spaceId, t.name], set: columns }),
-      );
+    async create(scope, r) {
+      // All environments share the same names and quota. Check both in the writing batch.
+      await writeAll(x, [
+        db.insert(schema.guard).select(sql`SELECT count(*) < ${MAX_ASSET_RENDITIONS}
+          AND count(CASE WHEN ${t.name} = ${r.name} THEN 1 END) = 0 AS ok
+          FROM ${t} WHERE ${t.spaceId} = ${scope.spaceId}`),
+        db.delete(schema.guard),
+        db.insert(t).values({
+          spaceId: scope.spaceId,
+          name: r.name,
+          createdAt: new Date(r.createdAt),
+          ...columns(r),
+        }),
+      ]);
+    },
+    async update(scope, r) {
+      await requireOne(db.update(t).set(columns(r)).where(byName(scope, r.name)));
     },
     async delete(scope, name) {
-      await x.write(db.delete(t).where(byName(scope, name)));
+      await requireOne(db.delete(t).where(byName(scope, name)));
     },
   };
 }

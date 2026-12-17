@@ -33,6 +33,7 @@ import {
   type InstalledPlugin,
   inviteStatus,
   isWebhookSendRequest,
+  MAX_ASSET_RENDITIONS,
   MAX_MENUS,
   type MemberInvite,
   type Menu,
@@ -1395,16 +1396,24 @@ export class InMemoryContentStore implements ContentStore {
         .map(([, r]) => r)
         .sort((a, b) => a.name.localeCompare(b.name)),
     get: async (scope, name) => this.renditionData.get(`${scope.spaceId}::${name}`) ?? null,
-    put: async (scope, rendition) => {
+    create: async (scope, rendition) => {
+      const key = `${scope.spaceId}::${rendition.name}`;
+      const count = [...this.renditionData.keys()].filter((k) =>
+        k.startsWith(`${scope.spaceId}::`),
+      ).length;
+      if (this.renditionData.has(key) || count >= MAX_ASSET_RENDITIONS)
+        throw new TransactionConflictError();
+      this.renditionData.set(key, rendition);
+    },
+    update: async (scope, rendition) => {
       const key = `${scope.spaceId}::${rendition.name}`;
       const existing = this.renditionData.get(key);
-      this.renditionData.set(
-        key,
-        existing ? { ...rendition, createdAt: existing.createdAt } : rendition,
-      );
+      if (!existing) throw new TransactionConflictError();
+      this.renditionData.set(key, { ...rendition, createdAt: existing.createdAt });
     },
     delete: async (scope, name) => {
-      this.renditionData.delete(`${scope.spaceId}::${name}`);
+      if (!this.renditionData.delete(`${scope.spaceId}::${name}`))
+        throw new TransactionConflictError();
     },
   };
 

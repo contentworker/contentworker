@@ -1,7 +1,11 @@
 import { env } from 'cloudflare:workers';
 import type { D1Migration } from '@cloudflare/vitest-plugin';
-import type { Asset, AssetRendition } from '@contentworker/domain';
-import type { PublishedAsset, PublishedAssetQuery } from '@contentworker/ports';
+import { type Asset, type AssetRendition, MAX_ASSET_RENDITIONS } from '@contentworker/domain';
+import {
+  type PublishedAsset,
+  type PublishedAssetQuery,
+  TransactionConflictError,
+} from '@contentworker/ports';
 import { describe, expect, it } from 'vitest';
 import { createD1Store } from '../src/store';
 import { testDb } from './env';
@@ -139,17 +143,17 @@ describe('rendition presets', () => {
 
   it('are kept per space, by name, and replaced whole', async () => {
     const scope = freshScope();
-    await store.assetRenditions.put(
+    await store.assetRenditions.create(
       scope,
       preset('thumb', { height: 400, fit: 'crop', format: 'webp', quality: 80 }),
     );
-    await store.assetRenditions.put(scope, preset('hero'));
+    await store.assetRenditions.create(scope, preset('hero'));
     expect((await store.assetRenditions.list(scope)).map((r) => r.name)).toEqual(['hero', 'thumb']);
     expect(await store.assetRenditions.get(scope, 'thumb')).toEqual(
       preset('thumb', { height: 400, fit: 'crop', format: 'webp', quality: 80 }),
     );
     // Replaced: unset fields go, the creation time stays.
-    await store.assetRenditions.put(
+    await store.assetRenditions.update(
       scope,
       preset('thumb', {
         width: 200,
@@ -169,15 +173,57 @@ describe('rendition presets', () => {
     expect(await store.assetRenditions.get(scope, 'hero')).toBeNull();
   });
 
-  it('commit with the outbox event in one unit', async () => {
+  it('commits a preset with its event and rolls back both on a competing create', async () => {
     const scope = freshScope();
+    const card = preset('card');
+    const event = {
+      id: uid(),
+      type: 'asset_renditions.changed' as const,
+      name: card.name,
+      scope,
+      occurredAt: card.createdAt,
+    };
+    await store.withTransaction(async (tx) => {
+      await tx.assetRenditions.create(scope, card);
+      await tx.outbox.append(event);
+    });
+    expect(await store.assetRenditions.get(scope, 'card')).toEqual(card);
+    expect(await store.outbox.get(scope, event.id)).toMatchObject(event);
+    const staging = { ...scope, environmentId: 'staging' };
+    const loser = { ...event, id: uid(), scope: staging };
     await expect(
       store.withTransaction(async (tx) => {
-        await tx.assetRenditions.put(scope, preset('card'));
-        throw new Error('abandoned');
+        // Put the event first to prove the failed guard rolls back earlier statements too.
+        await tx.outbox.append(loser);
+        await tx.assetRenditions.create(staging, preset('card', { width: 900 }));
       }),
-    ).rejects.toThrow('abandoned');
-    expect(await store.assetRenditions.get(scope, 'card')).toBeNull();
+    ).rejects.toBeInstanceOf(TransactionConflictError);
+    expect(await store.outbox.get(staging, loser.id)).toBeNull();
+    expect(await store.assetRenditions.get(scope, 'card')).toEqual(card);
+  });
+
+  it('enforces the space cap at commit and never recreates deleted presets on update', async () => {
+    const scope = freshScope();
+    const staging = { ...scope, environmentId: 'staging' };
+    await store.withTransaction(async (tx) => {
+      for (let i = 0; i < MAX_ASSET_RENDITIONS; i++) {
+        await tx.assetRenditions.create(scope, preset(`p${i}`));
+      }
+    });
+    await expect(store.assetRenditions.create(staging, preset('extra'))).rejects.toBeInstanceOf(
+      TransactionConflictError,
+    );
+    expect(await store.assetRenditions.list(scope)).toHaveLength(MAX_ASSET_RENDITIONS);
+    await store.assetRenditions.update(staging, preset('p0', { width: 800 }));
+    expect(await store.assetRenditions.get(scope, 'p0')).toMatchObject({ width: 800 });
+    await store.assetRenditions.delete(scope, 'p0');
+    await expect(store.assetRenditions.update(staging, preset('p0'))).rejects.toBeInstanceOf(
+      TransactionConflictError,
+    );
+    await expect(store.assetRenditions.delete(staging, 'p0')).rejects.toBeInstanceOf(
+      TransactionConflictError,
+    );
+    expect(await store.assetRenditions.get(scope, 'p0')).toBeNull();
   });
 });
 

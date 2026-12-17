@@ -1018,8 +1018,9 @@ export interface AssetRenditionRepo {
   /** Every preset, by name. */
   list(scope: Scope): Promise<AssetRendition[]>;
   get(scope: Scope, name: string): Promise<AssetRendition | null>;
-  /** Creates or replaces the preset with this name. */
-  put(scope: Scope, rendition: AssetRendition): Promise<void>;
+  /** At commit a taken name or full space conflicts. Updates and deletes require an existing name. */
+  create(scope: Scope, rendition: AssetRendition): Promise<void>;
+  update(scope: Scope, rendition: AssetRendition): Promise<void>;
   delete(scope: Scope, name: string): Promise<void>;
 }
 
