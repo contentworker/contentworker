@@ -14,7 +14,7 @@ import {
   RecordingWebhookSender,
   SequenceIdGenerator,
 } from '@contentworker/test-kit';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type AppContext,
   archiveAsset,
@@ -107,6 +107,41 @@ describe('rendition presets', () => {
     expect(await listAssetRenditions(h.ctx, scope)).toHaveLength(MAX_ASSET_RENDITIONS);
     expect(h.store.allEvents().filter((e) => e.type === 'asset_renditions.changed')).toHaveLength(
       MAX_ASSET_RENDITIONS,
+    );
+  });
+
+  it('rejects a stale create across environments without replacing the winner or emitting another event', async () => {
+    const saved = await createAssetRendition(h.ctx, scope, { name: 'thumb', width: 200 });
+    vi.spyOn(h.store.assetRenditions, 'list').mockResolvedValueOnce([]);
+    await expect(
+      createAssetRendition(
+        h.ctx,
+        { ...scope, environmentId: 'staging' },
+        {
+          name: 'thumb',
+          width: 400,
+        },
+      ),
+    ).rejects.toBeInstanceOf(ConflictError);
+    expect(await getAssetRendition(h.ctx, scope, 'thumb')).toEqual(saved);
+    expect(h.store.allEvents().filter((e) => e.type === 'asset_renditions.changed')).toHaveLength(
+      1,
+    );
+  });
+
+  it('rejects a stale replacement or deletion without restoring the preset or emitting another event', async () => {
+    const saved = await createAssetRendition(h.ctx, scope, { name: 'thumb', width: 200 });
+    await deleteAssetRendition(h.ctx, scope, 'thumb');
+    vi.spyOn(h.store.assetRenditions, 'get')
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce(saved);
+    await expect(
+      updateAssetRendition(h.ctx, scope, 'thumb', { width: 400 }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(deleteAssetRendition(h.ctx, scope, 'thumb')).rejects.toBeInstanceOf(NotFoundError);
+    expect(await listAssetRenditions(h.ctx, scope)).toEqual([]);
+    expect(h.store.allEvents().filter((e) => e.type === 'asset_renditions.changed')).toHaveLength(
+      2,
     );
   });
 

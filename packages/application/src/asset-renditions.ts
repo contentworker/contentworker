@@ -9,7 +9,7 @@ import {
   type Scope,
   ValidationError,
 } from '@contentworker/domain';
-import type { ContentStoreTx } from '@contentworker/ports';
+import { type ContentStoreTx, TransactionConflictError } from '@contentworker/ports';
 import type { AppContext } from './context';
 
 /** The space's rendition presets, by name. */
@@ -39,18 +39,37 @@ async function writeRendition(
   ctx: AppContext,
   scope: Scope,
   name: string,
+  operation: 'create' | 'update' | 'delete',
   write: (tx: ContentStoreTx) => Promise<void>,
 ): Promise<void> {
-  await ctx.store.withTransaction(async (tx) => {
-    await write(tx);
-    await tx.outbox.append({
-      id: ctx.ids.newId(),
-      type: 'asset_renditions.changed',
-      scope,
-      occurredAt: ctx.clock.now().toISOString(),
-      name,
+  try {
+    await ctx.store.withTransaction(async (tx) => {
+      await write(tx);
+      await tx.outbox.append({
+        id: ctx.ids.newId(),
+        type: 'asset_renditions.changed',
+        scope,
+        occurredAt: ctx.clock.now().toISOString(),
+        name,
+      });
     });
-  });
+  } catch (error) {
+    if (!(error instanceof TransactionConflictError)) throw error;
+    if (operation !== 'create') throw new NotFoundError('AssetRendition', name);
+    checkAvailable(await ctx.store.assetRenditions.list(scope), name);
+    throw new ConflictError('Renditions changed during creation. Try again.');
+  }
+}
+
+function checkAvailable(existing: AssetRendition[], name: string): void {
+  if (existing.some((r) => r.name === name)) {
+    throw new ConflictError(`A rendition named "${name}" already exists`);
+  }
+  if (existing.length >= MAX_ASSET_RENDITIONS) {
+    throw new ValidationError([
+      { field: 'name', message: `A space has at most ${MAX_ASSET_RENDITIONS} renditions` },
+    ]);
+  }
 }
 
 /**
@@ -66,17 +85,12 @@ export async function createAssetRendition(
   const name = assetRenditionName(input.name);
   const spec = assetRenditionSpec(input);
   const existing = await ctx.store.assetRenditions.list(scope);
-  if (existing.some((r) => r.name === name)) {
-    throw new ConflictError(`A rendition named "${name}" already exists`);
-  }
-  if (existing.length >= MAX_ASSET_RENDITIONS) {
-    throw new ValidationError([
-      { field: 'name', message: `A space has at most ${MAX_ASSET_RENDITIONS} renditions` },
-    ]);
-  }
+  checkAvailable(existing, name);
   const now = ctx.clock.now().toISOString();
   const rendition: AssetRendition = { name, ...spec, createdAt: now, updatedAt: now };
-  await writeRendition(ctx, scope, name, (tx) => tx.assetRenditions.put(scope, rendition));
+  await writeRendition(ctx, scope, name, 'create', (tx) =>
+    tx.assetRenditions.create(scope, rendition),
+  );
   return rendition;
 }
 
@@ -98,7 +112,9 @@ export async function updateAssetRendition(
     createdAt: current.createdAt,
     updatedAt: ctx.clock.now().toISOString(),
   };
-  await writeRendition(ctx, scope, name, (tx) => tx.assetRenditions.put(scope, rendition));
+  await writeRendition(ctx, scope, name, 'update', (tx) =>
+    tx.assetRenditions.update(scope, rendition),
+  );
   return rendition;
 }
 
@@ -109,5 +125,5 @@ export async function deleteAssetRendition(
   name: string,
 ): Promise<void> {
   await getAssetRendition(ctx, scope, name);
-  await writeRendition(ctx, scope, name, (tx) => tx.assetRenditions.delete(scope, name));
+  await writeRendition(ctx, scope, name, 'delete', (tx) => tx.assetRenditions.delete(scope, name));
 }
