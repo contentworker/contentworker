@@ -598,7 +598,7 @@ Semantics:
   `maskDeniedFields` on what remains. Keys without a role (`contentGrants === undefined`) are
   unrestricted at this layer — coarse scopes alone apply, preserving pre-role behavior.
 - Managed at `GET/POST /spaces/:space/roles`, `GET/PUT/DELETE /spaces/:space/roles/:id`
-  (requires `space:admin`) and the `roles_list` / `role_create` / `role_update` /
+  (requires `space:admin`) and the `roles_list` / `role_get` / `role_create` / `role_update` /
   `role_delete` MCP tools. Mint a bound key with `POST /spaces/:space/api-keys { kind, roleId }`. Deleting is
   refused while a key or a person holds the role, and for a preset.
 - **A role save is held to its version.** Every role carries a `version` (1 when created, one more

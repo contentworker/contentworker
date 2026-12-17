@@ -99,3 +99,13 @@ describe('plugin_approve_capabilities', () => {
     ]);
   });
 });
+
+it('plugin_get distinguishes requested and effective grants and rejects unknown plugins', async () => {
+  const result = await call('plugin_get', { id: manifest.id });
+  expect(JSON.parse(result.text)).toMatchObject({
+    id: manifest.id,
+    requestedCapabilities: manifest.capabilities,
+    grantedCapabilities: ['content:read'],
+  });
+  expect((await call('plugin_get', { id: 'com.example.unknown' })).isError).toBe(true);
+});

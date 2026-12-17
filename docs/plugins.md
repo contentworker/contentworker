@@ -532,7 +532,7 @@ flagged plugin, to narrow a grant, or to grant something the manifest asked for 
 earlier. The same checks as an install apply: nothing beyond the manifest, and nothing beyond the
 approver's own scopes. A grant that grows lands the plugin disabled.
 
-MCP exposes `plugins_list`, `plugin_set_enabled`, `plugin_approve_capabilities`,
+MCP exposes `plugins_list`, `plugin_get`, `plugin_set_enabled`, `plugin_approve_capabilities`,
 `plugin_get_settings` and `plugin_set_settings` for managing; invoking a plugin's operations is
 `app_operations_list` and `app_operation_invoke` (with `app_operation_job_get` and
 `app_operation_jobs_list` for async jobs), which need no `space:admin`. The settings tools call the same use-cases as the

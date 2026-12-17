@@ -204,7 +204,7 @@ refused unless the bundle's SHA-256 matches the checksum the package declares. P
 returned by `inspect` as `expectedChecksum` on install so a release swapped in between is refused.
 Bytes are re-verified every time the plugin loads.
 
-The [MCP server](/guides/mcp/) has `plugins_list`, `plugin_set_enabled`,
+The [MCP server](/guides/mcp/) has `plugins_list`, `plugin_get`, `plugin_set_enabled`,
 `plugin_approve_capabilities`, `plugin_get_settings` and `plugin_set_settings`. It has no install or
 upgrade tool, and `plugin_approve_capabilities` can confirm or narrow a grant but never widen it:
 giving code more authority stays a human decision in the admin.
